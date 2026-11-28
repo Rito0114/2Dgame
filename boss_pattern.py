@@ -67,6 +67,7 @@ PHASE2_FLOAT_HEIGHT = 190.0  # Skill1 로 떠오를 높이
 PHASE2_ANIM_TIME = RISING_TIME  # 일어나는 애니메이션이 끝날 때까지 유지
 PHASE2_MOVE_SPEED = 260.0  # 2페이즈 시작 시 오른쪽 끝까지 걷는 속도
 SCREEN_WIDTH = 1280.0  # Skill2 중 캐릭터를 가둘 화면 폭
+SCREEN_HEIGHT = 720.0
 SCREEN_MARGIN = 24.0
 SKILL1_DURATION = BOSS_SPRITES["skill1"].duration
 SKILL2_DURATION = BOSS_SPRITES["skill2"].duration
@@ -94,6 +95,8 @@ QTE_LASER_TIME = 1.5  # QTE 레이저 발사 유지 시간
 QTE_KEY_POOL = ("Q", "W", "E", "R")
 QTE_SAFE_MARGIN = 70.0  # 가장 높은 레이저 위에 유지할 여유 높이
 QTE_JUMP_MARGIN = 90.0  # 안전 높이보다 더 올라가는 점프 여유 높이
+# QTE 성공 시 캐릭터가 화면 위로 완전히 사라질 높이 (발밑 기준)
+QTE_OFFSCREEN_Y = SCREEN_HEIGHT + 60.0
 QTE_STATES = ("qte_place", "qte_warn", "qte_input",
               "qte_jump", "qte_fire", "qte_land")
 
@@ -190,6 +193,7 @@ class BossPattern:
         self.qte_success = False
         self.qte_hold_girl = False  # 레이저가 끝날 때까지 캐릭터를 공중에 둔다
         self.qte_safe_y = 0.0
+        self.qte_offscreen_y = QTE_OFFSCREEN_Y  # 성공 점프 도착 높이
 
     # ------------------------------------------------------------------
     # 공통 유틸
@@ -626,6 +630,7 @@ class BossPattern:
         self.qte_success = False
         self.qte_hold_girl = False
         self.qte_safe_y = 0.0
+        self.qte_offscreen_y = QTE_OFFSCREEN_Y
 
         boss.alive = True
         boss.death_time = 0.0
@@ -902,6 +907,7 @@ class BossPattern:
         self.qte_hold_girl = False
         heights = self._laser_heights()
         self.qte_safe_y = max(heights) + LASER_HIT_HEIGHT + QTE_SAFE_MARGIN
+        self.qte_offscreen_y = QTE_OFFSCREEN_Y
         self.lasers = [
             {"t": 0.0, "y": y, "hit": False,
              "warn": QTE_WARN_TIME, "active": QTE_LASER_TIME}
@@ -997,12 +1003,10 @@ class BossPattern:
             laser["t"] = min(cap, laser["t"] + dt)
 
     def _qte_success(self):
-        """순서대로 입력하면 캐릭터를 레이저 위로 크게 점프시킨다."""
+        """순서대로 입력하면 캐릭터가 화면 위로 완전히 사라질 만큼 점프한다."""
         self.qte_success = True
         girl = self.game.girl
-        # 화면 밖으로 너무 높이 올라가지 않게, 안전 높이 조금 위까지만 뛴다.
-        rise = max(QTE_JUMP_MARGIN,
-                   self.qte_safe_y - girl.y + QTE_JUMP_MARGIN)
+        rise = max(1.0, self.qte_offscreen_y - girl.y + QTE_JUMP_MARGIN)
         girl.bounce(math.sqrt(2.0 * girl.GRAVITY * rise))
         girl.vx = 0.0
         girl.floor = None
@@ -1018,13 +1022,13 @@ class BossPattern:
         self._enter("qte_fire")
 
     def _hold_girl_above_lasers(self):
-        """레이저가 끝날 때까지 캐릭터를 가장 높은 레이저 위에 고정한다."""
+        """레이저가 끝날 때까지 캐릭터를 화면 위(보이지 않는 곳)에 고정한다."""
         if not self.qte_hold_girl:
             return
         girl = self.game.girl
-        if girl.y < self.qte_safe_y and girl.vy <= 0.0:
-            # 내려오기 시작하면 레이저 범위 위에서 멈춰 떠 있다.
-            girl.y = self.qte_safe_y
+        if girl.y < self.qte_offscreen_y and girl.vy <= 0.0:
+            # 내려오기 시작하면 화면 위에서 멈춰 떠 있다.
+            girl.y = self.qte_offscreen_y
             girl.prev_y = girl.y
             girl.vy = 0.0
             girl.on_ground = False
@@ -1045,10 +1049,10 @@ class BossPattern:
             self._qte_fire()  # 시간 초과는 점프 없이 발사
 
     def _state_qte_jump(self, dt):
-        """캐릭터가 레이저 위까지 올라간 뒤에 발사를 시작한다."""
+        """캐릭터가 화면 위로 사라진 뒤에 발사를 시작한다."""
         self.game.camera_follow = "boss"
         self._hold_qte_warnings(dt)
-        if self.game.girl.y >= self.qte_safe_y or self.time >= 1.2:
+        if self.game.girl.y >= self.qte_offscreen_y or self.time >= 1.2:
             self._qte_fire()
 
     def _state_qte_fire(self, dt):
@@ -1077,6 +1081,9 @@ class BossPattern:
     def draw_lasers(self, camera_x, shake_x):
         """레이저는 항상 보스보다 아래 레이어에 그린다."""
         global _laser_sheet
+        # 캐릭터가 상자까지 뛰어가는 배치 연출 중에는 경고를 보여주지 않는다.
+        if self.state == "qte_place":
+            return
         for laser in self.lasers:
             # 경고와 레이저 그림 모두 같은 시각적 높이에 둔다.
             # 피격 판정은 laser["y"] 그대로 사용한다.
