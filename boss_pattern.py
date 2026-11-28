@@ -25,8 +25,8 @@ from cat import Bullet
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STONE_FILE = os.path.join(BASE_DIR, "sprites", "object", "stone.png")
-LASER_ANIME_FILE = os.path.join(BASE_DIR, "sprites", "object",
-                                "raser_anime.png")
+LASER_SPRITE_FILE = os.path.join(BASE_DIR, "sprites", "object",
+                                 "raser_sprite.png")
 _stone_image = None
 _laser_sheet = None
 
@@ -98,7 +98,7 @@ LASER_ACTIVE_TIME = 1.0  # 레이저 유지 시간
 LASER_HIT_HEIGHT = 40.0  # 피격 판정 높이
 LASER_WARN_COLOR = (235, 40, 40)
 
-# raser_anime.png: 5열 x 2행 시트 (칸 폭 약 434px). 10칸이 1~10프레임이다.
+# raser_sprite.png: 5열 x 2행 시트 (칸 500x362px). 10칸이 1~10프레임이다.
 # 칸을 그냥 화면 중앙에 그리면 프레임마다 빔의 오른쪽 끝이 달라 시작점이 흔들린다.
 # 각 프레임의 가장 오른쪽 알파 픽셀을 화면 오른쪽 끝에 고정해서 그린다.
 # 1~3은 빠르게, 4~8은 느리게, 9~10은 다시 느리게 흐른다.
@@ -111,11 +111,11 @@ LASER_FRAME_TIMES = (
     0.165, 0.165,                        # 9~10프레임: 다시 느리게 (0.33초)
 )
 # 각 프레임에서 칸 왼쪽 기준 가장 오른쪽 보이는 픽셀(알파 > 128)의 위치.
-LASER_FRAME_RIGHT_OFFSETS = (381, 434, 433, 434, 418,
-                             422, 422, 406, 434, 418)
+LASER_FRAME_RIGHT_OFFSETS = (477, 476, 476, 476, 476,
+                             477, 476, 475, 476, 476)
 # 각 프레임의 알파 가중 중심(원본 px, 칸 아래쪽 기준).
-LASER_FRAME_CENTERS = (139, 143, 137, 136, 135,
-                       169, 170, 170, 173, 172)
+LASER_FRAME_CENTERS = (138, 141, 136, 135, 134,
+                       168, 168, 169, 172, 170)
 # 절반으로 줄인 레이저 셀의 화면 세로 길이 (가로는 화면 전체).
 LASER_CELL_DRAW_HEIGHT = 534.0
 # 레이저 그림만 고정으로 위로 올려 그린다. 피격 판정 높이는 그대로 유지.
@@ -1017,7 +1017,7 @@ class BossPattern:
             if active_t < 0.0 or active_t >= active:
                 continue
             if _laser_sheet is None:
-                _laser_sheet = pico2d.load_image(LASER_ANIME_FILE)
+                _laser_sheet = pico2d.load_image(LASER_SPRITE_FILE)
 
             frame = self._laser_frame(active_t, LASER_ACTIVE_TIME / active)
             col = frame % LASER_COLS
