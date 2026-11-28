@@ -125,15 +125,25 @@ ENERGY_CROP = 300
 ENERGY_BALL_SIZE = 48.0  # 화면에 그릴 지름
 ENERGY_BALL_LIFE = 4.0
 ENERGY_BALL_HIT_RADIUS = 9.0  # 그림보다 훨씬 작은 피격 판정 (회피하기 쉽게)
-# 느리게 회전하는 3방 나선 + 4.5초마다 10방 링.
+# 느리게 회전하는 3방 나선 + 4.5초마다 6방 링.
 # 갑자기 튀어나오는 조준탄은 없애고, 일정한 간격의 나선만 사용한다.
 ENERGY_SPIRAL_INTERVAL = 0.8
 ENERGY_SPIRAL_COUNT = 3
 ENERGY_SPIRAL_SPEED = 220.0
 ENERGY_SPIRAL_TURN = 10.0  # 한 번 발사할 때 회전하는 각도(도)
 ENERGY_RING_INTERVAL = 4.5
-ENERGY_RING_COUNT = 10
+ENERGY_RING_COUNT = 6
 ENERGY_RING_SPEED = 150.0
+# 보스 주위를 도는 궤도 볼: 가까운 6개(작은 원) + 먼 3개(큰 원).
+ENERGY_ORBIT_LIFE = 60.0  # 탄막 40초 동안 유지
+ENERGY_ORBIT_NEAR_COUNT = 6
+ENERGY_ORBIT_NEAR_RX = 130.0
+ENERGY_ORBIT_NEAR_RY = 110.0
+ENERGY_ORBIT_NEAR_SPEED = 1.1  # 라디안/초
+ENERGY_ORBIT_FAR_COUNT = 3
+ENERGY_ORBIT_FAR_RX = 600.0  # 화면 x 40~1240 에 해당
+ENERGY_ORBIT_FAR_RY = 600.0  # RX와 같아서 완전한 원 (좌우 끝에서 화면 위아래로 나감)
+ENERGY_ORBIT_FAR_SPEED = -0.55  # 가까운 궤도와 반대 방향으로 천천히
 PHASE3_STATES = ("phase3_start", "phase3_barrage",
                  "phase3_collapse", "phase3_down")
 
@@ -194,22 +204,29 @@ DEV_PHASE_STATES = {
 class EnergyBall:
     """3페이즈 탄막용 에너지 볼 (energy_ball.png 애니메이션)."""
 
-    def __init__(self, x, y, vx, vy, phase=0.0):
+    def __init__(self, x, y, vx, vy, phase=0.0, orbit=None, life=None):
         self.x = float(x)
         self.y = float(y)
         self.vx = float(vx)
         self.vy = float(vy)
         self.t = phase
-        self.life = ENERGY_BALL_LIFE
+        self.life = ENERGY_BALL_LIFE if life is None else float(life)
         self.alive = True
+        # orbit: 보스 주위를 도는 볼용 좌표 설정. 주면 vx/vy 대신 궤도를 따른다.
+        self.orbit = orbit
 
     def update(self, dt):
-        self.x += self.vx * dt
-        self.y += self.vy * dt
         self.t += dt
         self.life -= dt
         if self.life <= 0.0:
             self.alive = False
+        if self.orbit is not None:
+            angle = self.orbit["phase"] + self.orbit["omega"] * self.t
+            self.x = self.orbit["cx"] + math.cos(angle) * self.orbit["rx"]
+            self.y = self.orbit["cy"] + math.sin(angle) * self.orbit["ry"]
+            return
+        self.x += self.vx * dt
+        self.y += self.vy * dt
 
     def draw(self, camera_x, shake_x=0.0):
         global _energy_sheet
@@ -280,6 +297,7 @@ class BossPattern:
         self.energy_balls = []
         self.energy_timers = {"spiral": 0.0, "ring": 0.0}
         self.energy_angle = 0.0
+        self.orbit_spawned = False
         self.phase3_from_x = 0.0
         self._boss_bounds = (boss.left, boss.right)  # 3페이즈에서 넓힌 경계 복원용
 
@@ -1066,6 +1084,7 @@ class BossPattern:
         self.energy_balls = []
         self.energy_timers = {"spiral": 0.0, "ring": 0.0}
         self.energy_angle = 0.0
+        self.orbit_spawned = False
         self.phase3_from_x = boss.x
         self.game.boss_phase_checkpoint = "phase3"
         self.gimmick_done = True
@@ -1109,6 +1128,27 @@ class BossPattern:
             math.sin(angle) * speed,
             phase))
 
+    def _spawn_phase3_orbits(self):
+        """보스 근처 6개와 화면 끝을 도는 3개의 궤도 볼을 생성한다."""
+        boss = self.boss
+        cx = boss.x
+        cy = boss.y + boss.float_offset + 90.0  # 보스 몸중앙 근처
+        groups = (
+            (ENERGY_ORBIT_NEAR_COUNT, ENERGY_ORBIT_NEAR_RX,
+             ENERGY_ORBIT_NEAR_RY, ENERGY_ORBIT_NEAR_SPEED),
+            (ENERGY_ORBIT_FAR_COUNT, ENERGY_ORBIT_FAR_RX,
+             ENERGY_ORBIT_FAR_RY, ENERGY_ORBIT_FAR_SPEED),
+        )
+        for count, rx, ry, omega in groups:
+            for i in range(count):
+                phase = math.tau * i / count
+                self.energy_balls.append(EnergyBall(
+                    cx + math.cos(phase) * rx,
+                    cy + math.sin(phase) * ry,
+                    0.0, 0.0, phase=0.0, life=ENERGY_ORBIT_LIFE,
+                    orbit={"cx": cx, "cy": cy, "rx": rx, "ry": ry,
+                           "omega": omega, "phase": phase}))
+
     def _update_energy_balls(self, dt):
         """에너지 볼을 이동시키고 캐릭터와 피격 판정을 한다."""
         girl = self.game.girl
@@ -1120,7 +1160,9 @@ class BossPattern:
                 continue
             if (ball.x + r > gx and ball.x - r < gx + gw
                     and ball.y + r > gy and ball.y - r < gy + gh):
-                ball.alive = False
+                # 궤도 볼은 맞아도 사라지지 않고 계속 돈다(무적 시간으로 재피격 방지).
+                if ball.orbit is None:
+                    ball.alive = False
                 # 기존 피격 게이트(take_hit)를 그대로 사용해 무적/대쉬 판정을 유지한다.
                 if girl.take_hit(ball.x):
                     self.game.sfx.play("female_deathsound.mp3")
@@ -1129,8 +1171,9 @@ class BossPattern:
         self.energy_balls = [
             ball for ball in self.energy_balls
             if ball.alive
-            and cam - 160.0 <= ball.x <= cam + SCREEN_WIDTH + 160.0
-            and -160.0 <= ball.y <= SCREEN_HEIGHT + 160.0
+            and (ball.orbit is not None
+                 or (cam - 160.0 <= ball.x <= cam + SCREEN_WIDTH + 160.0
+                     and -160.0 <= ball.y <= SCREEN_HEIGHT + 160.0))
         ]
 
     def _state_phase3_start(self, dt):
@@ -1152,7 +1195,7 @@ class BossPattern:
         self._enter("phase3_barrage")
 
     def _state_phase3_barrage(self, dt):
-        """40초 동안 회전 나선과 링을 섞어 쏜다."""
+        """40초 동안 근접/원거리 궤도 볼과 회전 나선, 링을 섞어 쏜다."""
         boss = self.boss
         self.game.camera_follow = "boss"
         self._clamp_girl_to_screen()
@@ -1163,6 +1206,9 @@ class BossPattern:
             self._clear_attack()
             boss.play_attack("skill2")
 
+        if not self.orbit_spawned:
+            self._spawn_phase3_orbits()
+            self.orbit_spawned = True
         self._update_energy_balls(dt)
         timers = self.energy_timers
 
@@ -1175,7 +1221,7 @@ class BossPattern:
                 angle = self.energy_angle + math.tau * i / ENERGY_SPIRAL_COUNT
                 self._spawn_energy(angle, ENERGY_SPIRAL_SPEED)
 
-        # 4.5초마다 10방 링
+        # 4.5초마다 6방 링
         timers["ring"] += dt
         while timers["ring"] >= ENERGY_RING_INTERVAL:
             timers["ring"] -= ENERGY_RING_INTERVAL
