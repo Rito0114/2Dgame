@@ -39,7 +39,7 @@ from bench import Bench
 from box import Box
 from road import Road
 from scenery import BossScenery
-from boss_pattern import BossPattern
+from boss_pattern import BossPattern, QTE_INPUT_TIME
 import story
 
 WIDTH, HEIGHT = 1280, 720
@@ -66,6 +66,10 @@ DEV_BOSS_PHASE_LABELS = {
     "down": "쓰러짐 대기(6초)",
     "rise": "다시 일어남",
 }
+# QTE 키 입력 (일반 조작과 충돌하지 않게 여기서 매핑한다).
+QTE_KEYS = {sdl2.SDLK_q: "Q", sdl2.SDLK_w: "W",
+            sdl2.SDLK_e: "E", sdl2.SDLK_r: "R"}
+QTE_ZOOM = 1.5  # QTE 중 화면 확대 배율
 VOLUME_STEP = max(1, audio.MAX_VOLUME // 20)  # 슬라이드 한 칸 = 5%
 # 예시 PNG에서 측정한 대사 위치(1920x1080 → 1280x720).
 STORY_TEXT_X = 373
@@ -210,7 +214,22 @@ class Art:
         self._paints[key] = (texture, width, height, paint)
         return image
 
+    def zoom_target(self):
+        """QTE 확대용 화면 크기 텍스처를 한 번만 만들어 둔다."""
+        key = ("zoom_target",)
+        image = self._images.get(key)
+        if image is not None:
+            return image
+        texture = pico2d.SDL_CreateTexture(
+            self.renderer, pico2d.SDL_PIXELFORMAT_RGBA8888,
+            pico2d.SDL_TEXTUREACCESS_TARGET, WIDTH, HEIGHT)
+        pico2d.SDL_SetTextureBlendMode(texture, pico2d.SDL_BLENDMODE_BLEND)
+        image = pico2d.Image(texture)
+        self._images[key] = image
+        return image
+
     def _paint(self, texture, width, height, paint):
+        saved_target = pico2d.SDL_GetRenderTarget(self.renderer)
         if self.logical:
             sdl2.SDL_RenderSetLogicalSize(self.renderer, 0, 0)
         pico2d.SDL_SetRenderTarget(self.renderer, texture)
@@ -226,7 +245,7 @@ class Art:
             paint()
         finally:
             module.canvas_height = saved_height
-            pico2d.SDL_SetRenderTarget(self.renderer, None)
+            pico2d.SDL_SetRenderTarget(self.renderer, saved_target)
             if self.logical:
                 sdl2.SDL_RenderSetLogicalSize(self.renderer, *self.logical)
 
@@ -1018,6 +1037,7 @@ class Game:
         self.bullets = []
         self.last_attack_id = 0
         self.dust_timer = 0.0
+        self.qte_zoom = 1.0  # QTE 중 캐릭터 쪽으로 확대하는 배율
         self.fps = 0.0
         self.renderer_name = ""
         self.menu_index = 0
@@ -1048,6 +1068,7 @@ class Game:
 
     # ------------------------------------------------------------------
     def start(self, skip_story=False, skill_unlock=False):
+        self.qte_zoom = 1.0
         self.world = World(STAGES[self.stage])
         self.bgm.play(self.world.spec.bgm)
         self.girl = Girl(160, STAND_Y)
@@ -1582,6 +1603,14 @@ class Game:
                            self.world.world_w - WIDTH)
         self.camera += (target - self.camera) * min(1.0, dt * 7.0)
 
+        # QTE 중에는 캐릭터 쪽으로 부드럽게 화면을 확대한다.
+        qte_active = (self.boss_pattern is not None
+                      and self.boss_pattern.state.startswith("qte_"))
+        target_zoom = QTE_ZOOM if qte_active else 1.0
+        self.qte_zoom += (target_zoom - self.qte_zoom) * min(1.0, dt * 5.0)
+        if abs(self.qte_zoom - target_zoom) < 0.001:
+            self.qte_zoom = target_zoom
+
         # 착지/점프/달리기 먼지
         if self.girl.just_jumped:
             self.sfx.play("jump_sound.mp3")
@@ -1993,8 +2022,11 @@ class Game:
                 self._draw_dev_menu()
             return
 
-        self._draw_world()
-        self.world.draw_motes(self.motes)
+        if self.qte_zoom > 1.001:
+            self._draw_zoomed_world(self.qte_zoom)
+        else:
+            self._draw_world()
+            self.world.draw_motes(self.motes)
         self._draw_hud()
 
         if self.state == "dev_menu":
@@ -2172,6 +2204,38 @@ class Game:
         for bullet in self.bullets:
             bullet.draw(cam, shake)
 
+    def _draw_zoomed_world(self, zoom):
+        """월드를 텍스처에 그린 뒤 캐릭터 주변을 잘라 확대해 화면에 찍는다."""
+        renderer = pico2d.pico2d.renderer
+        target = art().zoom_target()
+        saved_cam = self.camera
+        cam = clamp(self.girl.x - WIDTH * 0.5, 0,
+                    max(0.0, self.world.world_w - WIDTH))
+        self.camera = cam
+        sdl2.SDL_RenderSetLogicalSize(renderer, 0, 0)
+        pico2d.SDL_SetRenderTarget(renderer, target.texture)
+        pico2d.SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255)
+        pico2d.SDL_RenderClear(renderer)
+        try:
+            self.world.draw_background(cam, self.time, self.shake_x)
+            self._draw_world()
+            self.world.draw_motes(self.motes)
+        finally:
+            pico2d.SDL_SetRenderTarget(renderer, None)
+            sdl2.SDL_RenderSetLogicalSize(renderer, WIDTH, HEIGHT)
+            self.camera = saved_cam
+
+        crop_w = WIDTH / zoom
+        crop_h = HEIGHT / zoom
+        center_x = self.girl.x - cam
+        center_y = self.girl.y + self.girl.HITBOX_H * 0.45
+        left = clamp(center_x - crop_w * 0.5, 0, WIDTH - crop_w)
+        bottom = clamp(center_y - crop_h * 0.5, 0, HEIGHT - crop_h)
+        src = pico2d.SDL_Rect(int(left), int(HEIGHT - bottom - crop_h),
+                              int(crop_w), int(crop_h))
+        dst = pico2d.SDL_Rect(0, 0, WIDTH, HEIGHT)
+        pico2d.SDL_RenderCopy(renderer, target.texture, src, dst)
+
     def _draw_hud(self):
         a = art()
         cooldown = self.girl.dash_cooldown / Girl.DASH_COOLDOWN
@@ -2218,6 +2282,29 @@ class Game:
         self._draw_fps(WIDTH - 24, HEIGHT - 26, align="right")
         if self.world.boss is not None:
             self._draw_boss_hp()
+        self._draw_qte_text()
+
+    def _draw_qte_text(self):
+        """QTE 입력 중 캐릭터 위에 뜨는 Q/W/E/R 세 글자와 남은 시간을 그린다."""
+        p = self.boss_pattern
+        if p is None or p.state != "qte_input":
+            return
+        cx = WIDTH * 0.5
+        y = HEIGHT * 0.78  # 확대된 화면에서 캐릭터 머리 위쪽
+        spacing = 96
+        for i, key in enumerate(p.qte_keys):
+            x = cx + (i - 1) * spacing
+            color = ((120, 255, 150) if i < p.qte_typed
+                     else (255, 240, 180))
+            self.text.draw(68, x, y, key, color, "center")
+        left, right = cx - 150, cx + 150
+        remain = clamp(1.0 - p.time / QTE_INPUT_TIME, 0.0, 1.0)
+        pico2d.draw_rectangle(left, y - 76, right, y - 68,
+                              40, 24, 34, 220, filled=True)
+        pico2d.draw_rectangle(left, y - 76, left + 300 * remain, y - 68,
+                              255, 190, 80, 240, filled=True)
+        self.text.draw(20, cx, y - 108, "순서대로 입력!", (255, 220, 170),
+                       "center")
 
     def _draw_boss_hp(self):
         """보스 스테이지에서는 화면 위쪽에 보스 체력을 표시한다."""
@@ -2590,6 +2677,11 @@ def main():
                         running = False
                 elif ev.key == sdl2.SDLK_p and game.state == "play":
                     game.toggle_pause()
+                elif (game.state == "play" and ev.key in QTE_KEYS
+                      and game.boss_pattern is not None
+                      and game.boss_pattern.qte_key(QTE_KEYS[ev.key])):
+                    # QTE 입력은 캐릭터 조작으로 전달하지 않는다.
+                    pass
                 elif game.state == "play":
                     if game.girl.handle_event(ev):
                         game.sfx.play("skill_sound.mp3")

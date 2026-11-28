@@ -82,6 +82,17 @@ LASER_FAST_WARN_TIME = 1.0  # 빠른 동시 발사는 경고 1초
 LASER_FAST_ACTIVE_TIME = 0.5  # 빠른 동시 발사는 발사 0.5초
 PHASE2_COLLAPSE_TIME = 1.2  # 빠른 동시 발사 후 바닥으로 내려오는 시간
 PHASE2_DOWN_TIME = 6.0  # 쓰러져 있는 동안 무적이 풀리는 시간
+
+# HP 34 미만 QTE: 세 높이 경고 → 키 입력 → 점프 회피 → 전면 레이저
+QTE_HP_THRESHOLD = 34
+QTE_WARN_TIME = 2.0  # 세 높이 경고 표시 시간
+QTE_INPUT_TIME = 3.0  # Q/W/E/R 순서 입력 제한 시간
+QTE_LASER_TIME = 1.5  # QTE 레이저 발사 유지 시간
+QTE_KEY_POOL = ("Q", "W", "E", "R")
+QTE_SAFE_MARGIN = 70.0  # 가장 높은 레이저 위에 유지할 여유 높이
+QTE_JUMP_MARGIN = 90.0  # 안전 높이보다 더 올라가는 점프 여유 높이
+QTE_STATES = ("qte_warn", "qte_input", "qte_jump", "qte_fire", "qte_land")
+
 LASER_WARN_TIME = 2.0  # 미리 경고를 띄우는 시간
 LASER_ACTIVE_TIME = 1.0  # 레이저 유지 시간
 LASER_HIT_HEIGHT = 40.0  # 피격 판정 높이
@@ -114,7 +125,7 @@ BOMB_MARGIN = ELLIPSE_W * 0.5
 AIM_STATES = ("gimmick_start", "grenade", "aimed_grenade",
               "rock_stun", "rock_stun_down", "phase2",
               "phase2_move_right", "phase2_skill1", "phase2_skill2",
-              "phase2_collapse", "phase2_down", "phase2_rise_again")
+              "phase2_collapse", "phase2_down", "phase2_rise_again") + QTE_STATES
 
 # 개발자 메뉴에서 이동할 수 있는 보스 페이즈 → 실제 상태 이름.
 DEV_PHASE_STATES = {
@@ -164,6 +175,12 @@ class BossPattern:
         self.laser_spawn_timer = 0.0
         self.gimmick_done = False  # 기믹 완료 후 HP 67이어도 재시작하지 않는다
         self.phase2_story_shown = False  # 낙석 후 2페이즈 대사 재생 여부
+        self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
+        self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
+        self.qte_typed = 0  # 순서대로 입력한 글자 수
+        self.qte_success = False
+        self.qte_hold_girl = False  # 레이저가 끝날 때까지 캐릭터를 공중에 둔다
+        self.qte_safe_y = 0.0
 
     # ------------------------------------------------------------------
     # 공통 유틸
@@ -353,6 +370,12 @@ class BossPattern:
         if not self.gimmick_done and self.state not in AIM_STATES \
                 and boss.hp <= GIMMICK_HP:
             self._begin_gimmick()
+
+        # 2페이즈에서 HP가 34 미만이 되면 보스가 다시 떠오르며 QTE를 시작한다.
+        if (boss.phase_state >= 2 and not self.qte_done
+                and boss.hp < QTE_HP_THRESHOLD
+                and self.state not in QTE_STATES):
+            self._begin_qte()
 
         getattr(self, "_state_" + self.state)(dt)
 
@@ -585,6 +608,12 @@ class BossPattern:
         self.aim_pos = None
         self.handled_bombs = set()
         self.game.bullets.clear()
+        self.qte_done = False
+        self.qte_keys = []
+        self.qte_typed = 0
+        self.qte_success = False
+        self.qte_hold_girl = False
+        self.qte_safe_y = 0.0
 
         boss.alive = True
         boss.death_time = 0.0
@@ -733,22 +762,22 @@ class BossPattern:
             return "fast", interval
         return "idle", LASER_FAST_INTERVAL
 
-    def _update_lasers(self, dt):
-        """단독 3회 → 동시 5회 → 빠른 동시 5회 순으로 발사한다.
+    def _update_lasers(self, dt, spawn=True):
+        """기존 레이저를 갱신하고, spawn=True 이면 새 발사도 예약한다.
 
-        일반 레이저는 경고 2초/발사 1초, 빠른 동시 발사는 경고 1초/발사 0.5초다.
-        빠른 동시 발사는 첫 회만 3초 뒤에, 이후에는 1.5초 간격으로 나온다.
+        QTE에서는 이미 세 높이 레이저를 만들어 두었으므로 spawn=False 로 부른다.
         """
-        phase, interval = self._laser_spawn_phase()
-        self.laser_spawn_timer += dt
-        if self.laser_spawn_timer >= interval:
-            self.laser_spawn_timer -= interval
-            if phase == "single":
-                self._spawn_laser()
-            elif phase == "double":
-                self._spawn_double_laser()
-            elif phase == "fast":
-                self._spawn_double_laser(fast=True)
+        if spawn:
+            phase, interval = self._laser_spawn_phase()
+            self.laser_spawn_timer += dt
+            if self.laser_spawn_timer >= interval:
+                self.laser_spawn_timer -= interval
+                if phase == "single":
+                    self._spawn_laser()
+                elif phase == "double":
+                    self._spawn_double_laser()
+                elif phase == "fast":
+                    self._spawn_double_laser(fast=True)
 
         girl = self.game.girl
         alive = []
@@ -817,7 +846,7 @@ class BossPattern:
         self._enter("phase2_down")
 
     def _state_phase2_down(self, dt):
-        """10초 동안 쓰러져 있다가 다시 일어선다."""
+        """PHASE2_DOWN_TIME 동안 쓰러져 있다가 다시 일어선다."""
         boss = self.boss
         self.game.camera_follow = "boss"
         if self.time < PHASE2_DOWN_TIME:
@@ -835,6 +864,132 @@ class BossPattern:
         boss.phase_state = 2
         if self.time >= PHASE2_ANIM_TIME:
             self._begin_phase2_skills()
+
+    # ------------------------------------------------------------------
+    # HP 34 미만 QTE (세 높이 경고 → 순서 입력 → 점프 회피 → 전면 레이저)
+    # ------------------------------------------------------------------
+    def _begin_qte(self):
+        """보스를 다시 공중에 띄우고 세 높이 경고와 키 입력을 시작한다."""
+        self.qte_done = True
+        self.qte_keys = random.sample(QTE_KEY_POOL, 3)
+        self.qte_typed = 0
+        self.qte_success = False
+        self.qte_hold_girl = False
+        heights = self._laser_heights()
+        self.qte_safe_y = max(heights) + LASER_HIT_HEIGHT + QTE_SAFE_MARGIN
+        self.lasers = [
+            {"t": 0.0, "y": y, "hit": False,
+             "warn": QTE_WARN_TIME, "active": QTE_LASER_TIME}
+            for y in heights
+        ]
+        boss = self.boss
+        boss.stunned = False
+        boss.stun_sheet = None
+        boss.hovering = True  # 떠 있는 동안 무적
+        boss.float_offset = PHASE2_FLOAT_HEIGHT
+        boss.facing = -1
+        boss.walking = False
+        self.game.camera_follow = "boss"
+        self._clear_attack()
+        boss.play_attack("skill1")
+        self.game.shake = max(self.game.shake, 10.0)
+        self.game.sfx.play("skill_sound.mp3", 0.7)
+        self._enter("qte_warn")
+
+    def qte_key(self, key):
+        """QTE 중 Q/W/E/R 입력을 받는다. 처리했으면 True 를 돌려준다."""
+        if self.state != "qte_input":
+            return False
+        if key == self.qte_keys[self.qte_typed]:
+            self.qte_typed += 1
+            self.game.sfx.play("checkpoint_sound.mp3", 0.6)
+            if self.qte_typed >= len(self.qte_keys):
+                self._qte_success()
+        else:
+            # 틀린 키는 진행을 초기화하지만 제한 시간 안이라면 다시 시도할 수 있다.
+            self.qte_typed = 0
+        return True
+
+    def _hold_qte_warnings(self, dt):
+        """발사 직전까지 경고 사각형만 깜빡인다."""
+        cap = QTE_WARN_TIME - 0.02
+        for laser in self.lasers:
+            laser["t"] = min(cap, laser["t"] + dt)
+
+    def _qte_success(self):
+        """순서대로 입력하면 캐릭터를 레이저 위로 크게 점프시킨다."""
+        self.qte_success = True
+        girl = self.game.girl
+        # 화면 밖으로 너무 높이 올라가지 않게, 안전 높이 조금 위까지만 뛴다.
+        rise = max(QTE_JUMP_MARGIN,
+                   self.qte_safe_y - girl.y + QTE_JUMP_MARGIN)
+        girl.bounce(math.sqrt(2.0 * girl.GRAVITY * rise))
+        girl.vx = 0.0
+        girl.floor = None
+        self.qte_hold_girl = True
+        self.game.sfx.play("jump_sound.mp3", 0.9)
+        self._enter("qte_jump")
+
+    def _qte_fire(self):
+        """세 높이 레이저를 동시에 발사한다."""
+        for laser in self.lasers:
+            laser["t"] = laser.get("warn", QTE_WARN_TIME)
+            laser["hit"] = False
+        self._enter("qte_fire")
+
+    def _hold_girl_above_lasers(self):
+        """레이저가 끝날 때까지 캐릭터를 가장 높은 레이저 위에 고정한다."""
+        if not self.qte_hold_girl:
+            return
+        girl = self.game.girl
+        if girl.y < self.qte_safe_y and girl.vy <= 0.0:
+            # 내려오기 시작하면 레이저 범위 위에서 멈춰 떠 있다.
+            girl.y = self.qte_safe_y
+            girl.prev_y = girl.y
+            girl.vy = 0.0
+            girl.on_ground = False
+            girl.floor = None
+
+    def _state_qte_warn(self, dt):
+        """2초 동안 세 높이에 경고를 띄운다."""
+        self.game.camera_follow = "boss"
+        self._hold_qte_warnings(dt)
+        if self.time >= QTE_WARN_TIME:
+            self._enter("qte_input")
+
+    def _state_qte_input(self, dt):
+        """3초 동안 Q/W/E/R 중 세 글자를 순서대로 입력받는다."""
+        self.game.camera_follow = "boss"
+        self._hold_qte_warnings(dt)
+        if self.time >= QTE_INPUT_TIME:
+            self._qte_fire()  # 시간 초과는 점프 없이 발사
+
+    def _state_qte_jump(self, dt):
+        """캐릭터가 레이저 위까지 올라간 뒤에 발사를 시작한다."""
+        self.game.camera_follow = "boss"
+        self._hold_qte_warnings(dt)
+        if self.game.girl.y >= self.qte_safe_y or self.time >= 1.2:
+            self._qte_fire()
+
+    def _state_qte_fire(self, dt):
+        """캐릭터가 공중에 있는 사이 세 높이 레이저를 발사한다."""
+        self.game.camera_follow = "boss"
+        self._hold_girl_above_lasers()
+        self._update_lasers(dt, spawn=False)
+        if not self.lasers:
+            self.qte_hold_girl = False
+            self._enter("qte_land")
+
+    def _state_qte_land(self, dt):
+        """레이저가 끝나면 캐릭터를 착지시키고 보스를 다시 내려놓는다."""
+        self.game.camera_follow = "girl"
+        girl = self.game.girl
+        left = self.game.camera + SCREEN_MARGIN
+        right = self.game.camera + SCREEN_WIDTH - SCREEN_MARGIN
+        girl.x = max(left, min(right, girl.x))
+        if girl.on_ground or self.time >= 2.0:
+            self.qte_hold_girl = False
+            self._begin_collapse()  # 내려와 쓰러진 뒤 다시 공격 기회를 준다
 
     # ------------------------------------------------------------------
     # 그리기
