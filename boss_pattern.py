@@ -63,6 +63,7 @@ GRENADE_SHAKE = 18.0  # 수류탄 폭발 시 화면 흔들림 진폭
 ROCK_FALL_TIME = 0.6
 ROCK_STUN_TIME = 5.0
 PHASE2_STORY_DELAY = 1.0  # 낙석으로 쓰러진 뒤 대사가 나오기까지의 시간
+PHASE2_FINAL_STORY_DELAY = 1.0  # 최종 기믹 후 쓰러진 뒤 대사까지의 시간
 PHASE2_FLOAT_HEIGHT = 190.0  # Skill1 로 떠오를 높이
 PHASE2_ANIM_TIME = RISING_TIME  # 일어나는 애니메이션이 끝날 때까지 유지
 PHASE2_MOVE_SPEED = 260.0  # 2페이즈 시작 시 오른쪽 끝까지 걷는 속도
@@ -185,6 +186,8 @@ class BossPattern:
         self.laser_spawn_timer = 0.0
         self.gimmick_done = False  # 기믹 완료 후 HP 67이어도 재시작하지 않는다
         self.phase2_story_shown = False  # 낙석 후 2페이즈 대사 재생 여부
+        self.final_story_pending = False  # 최종 기믹 QTE 성공 후 쓰러졌는지
+        self.final_story_shown = False  # 최종 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
         self.qte_place_from = None  # 상자 1층으로 옮기기 전 캐릭터 위치
         self.qte_place_phase = "run"  # run → jump: 달려간 뒤 점프해 올라간다
@@ -539,9 +542,11 @@ class BossPattern:
             self._finish_rock_stun()
 
     def on_phase2_story_finished(self):
-        """2페이즈 대사가 끝나면 남은 기절 시간을 건너뛰고 바로 일어난다."""
+        """대사가 끝나면 남은 쓰러짐 시간을 건너뛰고 바로 일어난다."""
         if self.state == "rock_stun_down":
             self._finish_rock_stun()
+        elif self.state == "phase2_down" and self.final_story_pending:
+            self._finish_phase2_down()
 
     def _finish_rock_stun(self):
         """낙석 기절을 끝내고 보스를 일어나게 한 뒤 2페이즈로 진입한다."""
@@ -629,6 +634,8 @@ class BossPattern:
         self.aim_pos = None
         self.handled_bombs = set()
         self.game.bullets.clear()
+        self.final_story_pending = False
+        self.final_story_shown = False
         self.qte_done = False
         self.qte_place_from = None
         self.qte_place_phase = "run"
@@ -890,12 +897,23 @@ class BossPattern:
         """PHASE2_DOWN_TIME 동안 쓰러져 있다가 다시 일어선다."""
         boss = self.boss
         self.game.camera_follow = "boss"
+        if (self.final_story_pending and not self.final_story_shown
+                and self.time >= PHASE2_FINAL_STORY_DELAY):
+            self.final_story_shown = True
+            notify = getattr(self.game, "begin_final_story", None)
+            if notify is not None:
+                notify()
         if self.time < PHASE2_DOWN_TIME:
             return
+        self._finish_phase2_down()
+
+    def _finish_phase2_down(self):
+        """쓰러진 상태를 끝내고 Boss_Rising 으로 다시 일어난다."""
+        boss = self.boss
         boss.stunned = False
         boss.stun_sheet = None
         boss.anim_time = 0.0
-        boss.rise_time = 0.0  # Boss_Rising 으로 다시 일어난다
+        boss.rise_time = 0.0
         self._enter("phase2_rise_again")
 
     def _state_phase2_rise_again(self, dt):
@@ -912,6 +930,8 @@ class BossPattern:
     def _begin_qte(self):
         """보스를 띄우고 캐릭터를 상자 1층으로 옮긴 뒤 QTE를 시작한다."""
         self.qte_done = True
+        self.final_story_pending = False
+        self.final_story_shown = False
         girl = self.game.girl
         self.qte_place_from = (girl.x, girl.y)
         self.qte_place_phase = "run"
@@ -1090,6 +1110,9 @@ class BossPattern:
         girl.x = max(left, min(right, girl.x))
         if girl.on_ground or self.time >= 2.0:
             self.qte_hold_girl = False
+            # 최종 기믹 성공 후 쓰러지면 1초 뒤에 엔딩 대사를 재생한다.
+            self.final_story_pending = True
+            self.final_story_shown = False
             self._begin_collapse()  # 내려와 쓰러진 뒤 다시 공격 기회를 준다
 
     # ------------------------------------------------------------------

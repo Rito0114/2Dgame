@@ -1207,8 +1207,9 @@ class Game:
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
             return
-        if self.story.key == "3_phase2" and self.boss_pattern is not None:
-            # 대사가 끝나면 남은 낙석 기절 시간에 상관없이 보스를 일어나게 한다.
+        if self.story.key in ("3_phase2", "3_final") \
+                and self.boss_pattern is not None:
+            # 대사가 끝나면 남은 쓰러짐 시간에 상관없이 보스를 일어나게 한다.
             notify = getattr(self.boss_pattern, "on_phase2_story_finished", None)
             if notify is not None:
                 notify()
@@ -1280,9 +1281,19 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
+    def begin_final_story(self):
+        """최종 기믹을 끝내고 보스가 쓰러진 뒤 대사를 재생한다."""
+        if self.state != "play":
+            return
+        first = self.story.reset("3_final")
+        self.state = "cutscene"
+        self._apply_story_effect(first)
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
+
     def _finish_story(self):
         """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key in (3, "3_phase2"):
+        if self.story.key in (3, "3_phase2", "3_final"):
             self.finish_cutscene()
         else:
             self.begin_stage_intro()
