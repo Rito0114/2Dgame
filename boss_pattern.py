@@ -193,6 +193,8 @@ class BossPattern:
         self.qte_place_phase = "run"  # run → jump: 달려간 뒤 점프해 올라간다
         self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
         self.qte_typed = 0  # 순서대로 입력한 글자 수
+        self.qte_feedback = None  # good / bad / success 키 입력 피드백
+        self.qte_feedback_time = 0.0
         self.qte_success = False
         self.qte_lethal = False  # QTE 실패 발사는 맞으면 즉사
         self.qte_kill_delay = 0.0  # 피격 모션을 보여준 뒤 사망 처리까지의 시간
@@ -382,6 +384,10 @@ class BossPattern:
         if not boss.alive:
             return
         self.time += dt
+        if self.qte_feedback_time > 0.0:
+            self.qte_feedback_time = max(0.0, self.qte_feedback_time - dt)
+            if self.qte_feedback_time == 0.0:
+                self.qte_feedback = None
         # 즉사기 맞음: 피격 애니메이션이 끝난 뒤에 사망 애니메이션으로 전환한다.
         if self.qte_kill_delay > 0.0:
             self.qte_kill_delay = max(0.0, self.qte_kill_delay - dt)
@@ -641,6 +647,8 @@ class BossPattern:
         self.qte_place_phase = "run"
         self.qte_keys = []
         self.qte_typed = 0
+        self.qte_feedback = None
+        self.qte_feedback_time = 0.0
         self.qte_success = False
         self.qte_lethal = False
         self.qte_kill_delay = 0.0
@@ -937,6 +945,8 @@ class BossPattern:
         self.qte_place_phase = "run"
         self.qte_keys = random.sample(QTE_KEY_POOL, 3)
         self.qte_typed = 0
+        self.qte_feedback = None
+        self.qte_feedback_time = 0.0
         self.qte_success = False
         self.qte_lethal = False
         self.qte_kill_delay = 0.0
@@ -1027,9 +1037,25 @@ class BossPattern:
             self.game.sfx.play("checkpoint_sound.mp3", 0.6)
             if self.qte_typed >= len(self.qte_keys):
                 self._qte_success()
+            else:
+                # 한 글자 맞출 때마다 초록 파티클을 살짝 뿌린다.
+                self.qte_feedback = "good"
+                self.qte_feedback_time = 0.18
+                girl = self.game.girl
+                self.game.burst(girl.x, girl.y + 90, (120, 255, 150),
+                                count=8, speed=180, life=0.35, radius=3,
+                                gravity=300.0)
         else:
             # 틀린 키는 진행을 초기화하지만 제한 시간 안이라면 다시 시도할 수 있다.
             self.qte_typed = 0
+            self.qte_feedback = "bad"
+            self.qte_feedback_time = 0.35
+            self.game.shake = max(self.game.shake, 5.0)
+            girl = self.game.girl
+            self.game.burst(girl.x, girl.y + 90, (255, 90, 90),
+                            count=14, speed=260, life=0.4, radius=4,
+                            gravity=800.0)
+            self.game.sfx.play("bomb_sound.mp3", 0.35)
         return True
 
     def _hold_qte_warnings(self, dt):
@@ -1047,7 +1073,14 @@ class BossPattern:
         girl.vx = 0.0
         girl.floor = None
         self.qte_hold_girl = True
+        self.qte_feedback = "success"
+        self.qte_feedback_time = 0.7
+        self.game.shake = max(self.game.shake, 9.0)
+        self.game.burst(girl.x, girl.y + 80, (255, 240, 180),
+                        count=28, speed=380, life=0.7, radius=5,
+                        gravity=500.0)
         self.game.sfx.play("jump_sound.mp3", 0.9)
+        self.game.sfx.play("skill_sound.mp3", 0.5)
         self._enter("qte_jump")
 
     def _qte_fire(self):

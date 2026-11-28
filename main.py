@@ -2311,30 +2311,57 @@ class Game:
     def _draw_qte_text(self):
         """QTE 입력 중 캐릭터 위에 뜨는 키 아이콘과 남은 시간을 그린다."""
         p = self.boss_pattern
-        if p is None or p.state != "qte_input":
+        if p is None:
+            return
+        feedback = getattr(p, "qte_feedback", None)
+        input_state = p.state == "qte_input"
+        if not input_state and not feedback:
             return
         cx = WIDTH * 0.5
         y = HEIGHT * 0.78  # 확대된 화면에서 캐릭터 머리 위쪽
         spacing = 96
         key_size = 88
-        for i, key in enumerate(p.qte_keys):
-            x = cx + (i - 1) * spacing
-            typed = i < p.qte_typed
-            art().blit(qte_key_image(key), x, y, key_size, key_size,
-                       alpha=255 if typed else 150)
-            if typed:
-                # 입력한 키는 초록 줄로 표시한다.
-                pico2d.draw_rectangle(int(x - 34), int(y - key_size * 0.5 - 10),
-                                      int(x + 34), int(y - key_size * 0.5 - 5),
-                                      120, 255, 150, 240, filled=True)
         left, right = cx - 150, cx + 150
-        remain = clamp(1.0 - p.time / QTE_INPUT_TIME, 0.0, 1.0)
-        pico2d.draw_rectangle(left, y - 76, right, y - 68,
-                              40, 24, 34, 220, filled=True)
-        pico2d.draw_rectangle(left, y - 76, left + 300 * remain, y - 68,
-                              255, 190, 80, 240, filled=True)
-        self.text.draw(20, cx, y - 108, "순서대로 입력!", (255, 220, 170),
-                       "center")
+        if input_state:
+            for i, key in enumerate(p.qte_keys):
+                x = cx + (i - 1) * spacing
+                typed = i < p.qte_typed
+                # 입력 전에는 불투명, 입력 성공하면 반투명해진다.
+                art().blit(qte_key_image(key), x, y, key_size, key_size,
+                           alpha=110 if typed else 255)
+                if typed:
+                    # 입력한 키는 초록 줄로 표시한다.
+                    pico2d.draw_rectangle(
+                        int(x - 34), int(y - key_size * 0.5 - 10),
+                        int(x + 34), int(y - key_size * 0.5 - 5),
+                        120, 255, 150, 240, filled=True)
+            remain = clamp(1.0 - p.time / QTE_INPUT_TIME, 0.0, 1.0)
+            pico2d.draw_rectangle(left, y - 76, right, y - 68,
+                                  40, 24, 34, 220, filled=True)
+            pico2d.draw_rectangle(left, y - 76, left + 300 * remain, y - 68,
+                                  255, 190, 80, 240, filled=True)
+            self.text.draw(20, cx, y - 108, "순서대로 입력!", (255, 220, 170),
+                           "center")
+
+        # 입력 피드백: 맞음/틀림/전체 성공을 짧게 띄운다.
+        if feedback:
+            ratio = clamp(getattr(p, "qte_feedback_time", 0.0)
+                          / (0.7 if feedback == "success" else 0.35), 0.0, 1.0)
+            alpha = int(255 * ratio)
+            if feedback == "good":
+                self.text.draw(30, cx, y + 96, "GOOD!", (120, 255, 150),
+                               "center")
+            elif feedback == "bad":
+                # 틀리면 키 아이콘 전체를 붉게 깜빡인다.
+                pico2d.draw_rectangle(int(left - 12), int(y - key_size * 0.5 - 16),
+                                      int(right + 12), int(y + key_size * 0.5 + 16),
+                                      255, 70, 70, max(0, min(200, alpha)),
+                                      filled=True)
+                self.text.draw(30, cx, y + 96, "MISS!", (255, 90, 90),
+                               "center")
+            elif feedback == "success":
+                self.text.draw(44, cx, y + 100, "SUCCESS!", (255, 235, 150),
+                               "center")
 
     def _draw_boss_hp(self):
         """보스 스테이지에서는 화면 위쪽에 보스 체력을 표시한다."""
