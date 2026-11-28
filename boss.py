@@ -13,11 +13,13 @@
 from boss_sprites import ATTACK_NAMES, BOSS_SPRITES
 from girl import Girl
 
+# 보스 전체 크기 배율 (스프라이트와 충돌박스에 함께 적용한다).
+BOSS_SIZE_SCALE = 1.1
 # 시트별 보이는 크기 차이는 BossSprite.scale 이 주인공 크기로 보정한다.
-BOSS_SCALE = 1.0
-# 충돌 박스는 주인공보다 가로로 1.5배 넓게 잡는다.
-BOSS_WIDTH = Girl.HITBOX_W * 1.5
-BOSS_HEIGHT = Girl.HITBOX_H
+BOSS_SCALE = BOSS_SIZE_SCALE
+# 충돌 박스는 주인공보다 가로로 1.5배 넓고, 전체적으로 BOSS_SIZE_SCALE배다.
+BOSS_WIDTH = Girl.HITBOX_W * 1.5 * BOSS_SIZE_SCALE
+BOSS_HEIGHT = Girl.HITBOX_H * BOSS_SIZE_SCALE
 BOSS_HP = 100  # 보스 최대 체력
 BASIC_ATTACK_DAMAGE = 2  # 기본 공격(펀치, 밟기) 데미지
 SKILL_ATTACK_DAMAGE = 8  # 스킬(대시) 공격 데미지

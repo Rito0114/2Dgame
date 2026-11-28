@@ -191,6 +191,7 @@ class BossPattern:
         self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
         self.qte_typed = 0  # 순서대로 입력한 글자 수
         self.qte_success = False
+        self.qte_lethal = False  # QTE 실패 발사는 맞으면 즉사
         self.qte_hold_girl = False  # 레이저가 끝날 때까지 캐릭터를 공중에 둔다
         self.qte_safe_y = 0.0
         self.qte_offscreen_y = QTE_OFFSCREEN_Y  # 성공 점프 도착 높이
@@ -628,6 +629,7 @@ class BossPattern:
         self.qte_keys = []
         self.qte_typed = 0
         self.qte_success = False
+        self.qte_lethal = False
         self.qte_hold_girl = False
         self.qte_safe_y = 0.0
         self.qte_offscreen_y = QTE_OFFSCREEN_Y
@@ -821,6 +823,9 @@ class BossPattern:
             # 그 높이에 서 있는 캐릭터만 맞는다.
             if abs(girl.y - laser["y"]) <= LASER_HIT_HEIGHT:
                 if girl.take_hit(laser["y"]):
+                    # QTE 실패(시간 초과) 발사는 한 번 맞으면 즉사한다.
+                    if self.qte_lethal and self.state == "qte_fire":
+                        girl.die()
                     laser["hit"] = True
                     self.game.shake = max(self.game.shake, 6.0)
         self.lasers = alive
@@ -851,6 +856,7 @@ class BossPattern:
         self._clear_attack()
         self.boss.walking = False
         self.lasers = []
+        self.qte_lethal = False
         self._enter("phase2_collapse")
 
     def _state_phase2_collapse(self, dt):
@@ -904,6 +910,7 @@ class BossPattern:
         self.qte_keys = random.sample(QTE_KEY_POOL, 3)
         self.qte_typed = 0
         self.qte_success = False
+        self.qte_lethal = False
         self.qte_hold_girl = False
         heights = self._laser_heights()
         self.qte_safe_y = max(heights) + LASER_HIT_HEIGHT + QTE_SAFE_MARGIN
@@ -1015,7 +1022,8 @@ class BossPattern:
         self._enter("qte_jump")
 
     def _qte_fire(self):
-        """세 높이 레이저를 동시에 발사한다."""
+        """세 높이 레이저를 동시에 발사한다. 실패 발사는 즉사기다."""
+        self.qte_lethal = not self.qte_success
         for laser in self.lasers:
             laser["t"] = laser.get("warn", QTE_WARN_TIME)
             laser["hit"] = False
