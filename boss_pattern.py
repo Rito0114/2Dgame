@@ -30,6 +30,7 @@ LASER_SPRITE_FILE = os.path.join(BASE_DIR, "sprites", "object",
                                  "raser_sprite.png")
 _stone_image = None
 _laser_sheet = None
+_energy_sheet = None
 
 # ---------------------------------------------------------------------------
 # 1페이즈 기본 공격
@@ -101,6 +102,41 @@ QTE_OFFSCREEN_Y = SCREEN_HEIGHT + 60.0
 QTE_STATES = ("qte_place", "qte_warn", "qte_input",
               "qte_jump", "qte_fire", "qte_land")
 
+# ---------------------------------------------------------------------------
+# 3페이즈 탄막: 최종 대사 후 보스가 중앙으로 올라가 에너지 볼을 쏜다.
+# ---------------------------------------------------------------------------
+PHASE3_FLOAT_HEIGHT = 240.0  # 탄막 중 부유 높이
+PHASE3_RISE_TIME = 1.6  # 떠오르면서 맵 중앙으로 이동하는 시간
+PHASE3_BARRAGE_TIME = 40.0  # 탄막 지속 시간
+PHASE3_COLLAPSE_TIME = 1.4  # 탄막 종료 후 바닥으로 내려오는 시간
+PHASE3_CENTER_X = 800.0  # 스테이지 3 맵 중앙 (world_w 1600 / 2)
+
+# energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
+# 정사각형으로 잘라 중심을 고정하면 프레임 흔들림 없이 그릴 수 있다.
+ENERGY_BALL_FILE = os.path.join(BASE_DIR, "sprites", "object",
+                                "energy_ball.png")
+ENERGY_COLS = 5
+ENERGY_ROWS = 2
+ENERGY_FRAMES = ENERGY_COLS * ENERGY_ROWS
+ENERGY_FRAME_TIME = 0.08
+ENERGY_SRC_X = (8, 314, 616, 928, 1236)
+ENERGY_SRC_Y = (150, 590)
+ENERGY_CROP = 300
+ENERGY_BALL_SIZE = 48.0  # 화면에 그릴 지름
+ENERGY_BALL_LIFE = 4.0
+ENERGY_BALL_HIT_RADIUS = 9.0  # 그림보다 훨씬 작은 피격 판정 (회피하기 쉽게)
+# 느리게 회전하는 3방 나선 + 4.5초마다 10방 링.
+# 갑자기 튀어나오는 조준탄은 없애고, 일정한 간격의 나선만 사용한다.
+ENERGY_SPIRAL_INTERVAL = 0.8
+ENERGY_SPIRAL_COUNT = 3
+ENERGY_SPIRAL_SPEED = 220.0
+ENERGY_SPIRAL_TURN = 10.0  # 한 번 발사할 때 회전하는 각도(도)
+ENERGY_RING_INTERVAL = 4.5
+ENERGY_RING_COUNT = 10
+ENERGY_RING_SPEED = 150.0
+PHASE3_STATES = ("phase3_start", "phase3_barrage",
+                 "phase3_collapse", "phase3_down")
+
 LASER_WARN_TIME = 2.0  # 미리 경고를 띄우는 시간
 LASER_ACTIVE_TIME = 1.0  # 레이저 유지 시간
 LASER_HIT_HEIGHT = 40.0  # 피격 판정 높이
@@ -135,7 +171,8 @@ BOMB_MARGIN = ELLIPSE_W * 0.5
 AIM_STATES = ("gimmick_start", "grenade", "aimed_grenade",
               "rock_stun", "rock_stun_down", "phase2",
               "phase2_move_right", "phase2_skill1", "phase2_skill2",
-              "phase2_collapse", "phase2_down", "phase2_rise_again") + QTE_STATES
+              "phase2_collapse", "phase2_down", "phase2_rise_again") \
+             + QTE_STATES + PHASE3_STATES
 
 # 개발자 메뉴에서 이동할 수 있는 보스 페이즈 → 실제 상태 이름.
 DEV_PHASE_STATES = {
@@ -148,7 +185,45 @@ DEV_PHASE_STATES = {
     "collapse": "phase2_collapse",
     "down": "phase2_down",
     "rise": "phase2_rise_again",
+    "hp33": "phase2_skill2",  # HP 33: 다음 프레임에 QTE가 발동된다.
+    "phase3_story": "phase2_down",  # 최종 대사 직전(쓰러져 있는 상태)
+    "phase3": "phase3_barrage",
 }
+
+
+class EnergyBall:
+    """3페이즈 탄막용 에너지 볼 (energy_ball.png 애니메이션)."""
+
+    def __init__(self, x, y, vx, vy, phase=0.0):
+        self.x = float(x)
+        self.y = float(y)
+        self.vx = float(vx)
+        self.vy = float(vy)
+        self.t = phase
+        self.life = ENERGY_BALL_LIFE
+        self.alive = True
+
+    def update(self, dt):
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.t += dt
+        self.life -= dt
+        if self.life <= 0.0:
+            self.alive = False
+
+    def draw(self, camera_x, shake_x=0.0):
+        global _energy_sheet
+        if _energy_sheet is None:
+            _energy_sheet = pico2d.load_image(ENERGY_BALL_FILE)
+        frame = int(self.t / ENERGY_FRAME_TIME) % ENERGY_FRAMES
+        col, row = frame % ENERGY_COLS, frame // ENERGY_COLS
+        left = ENERGY_SRC_X[col]
+        # pico2d 시트는 아래쪽 원점이므로 위쪽 좌표를 뒤집는다.
+        bottom = _energy_sheet.h - (ENERGY_SRC_Y[row] + ENERGY_CROP)
+        _energy_sheet.clip_draw(
+            left, bottom, ENERGY_CROP, ENERGY_CROP,
+            self.x - camera_x + shake_x, self.y,
+            ENERGY_BALL_SIZE, ENERGY_BALL_SIZE)
 
 
 class BossPattern:
@@ -201,6 +276,12 @@ class BossPattern:
         self.qte_hold_girl = False  # 레이저가 끝날 때까지 캐릭터를 공중에 둔다
         self.qte_safe_y = 0.0
         self.qte_offscreen_y = QTE_OFFSCREEN_Y  # 성공 점프 도착 높이
+        # 3페이즈 탄막
+        self.energy_balls = []
+        self.energy_timers = {"spiral": 0.0, "ring": 0.0}
+        self.energy_angle = 0.0
+        self.phase3_from_x = 0.0
+        self._boss_bounds = (boss.left, boss.right)  # 3페이즈에서 넓힌 경계 복원용
 
     # ------------------------------------------------------------------
     # 공통 유틸
@@ -548,11 +629,12 @@ class BossPattern:
             self._finish_rock_stun()
 
     def on_phase2_story_finished(self):
-        """대사가 끝나면 남은 쓰러짐 시간을 건너뛰고 바로 일어난다."""
+        """대사가 끝나면 바로 다음 페이즈로 넘어간다."""
         if self.state == "rock_stun_down":
             self._finish_rock_stun()
         elif self.state == "phase2_down" and self.final_story_pending:
-            self._finish_phase2_down()
+            # 최종 대사가 끝나면 다시 일어나지 않고 3페이즈 탄막을 시작한다.
+            self._begin_phase3()
 
     def _finish_rock_stun(self):
         """낙석 기절을 끝내고 보스를 일어나게 한 뒤 2페이즈로 진입한다."""
@@ -569,6 +651,7 @@ class BossPattern:
         self.ranged_cooldown = RANGED_COOLDOWN
         self.melee_cooldown = MELEE_COOLDOWN
         self.aim_pos = None
+        self.game.boss_phase_checkpoint = "phase2"
         self._enter("phase2")
 
     def _begin_phase2_move(self):
@@ -626,7 +709,15 @@ class BossPattern:
     def dev_set_phase(self, phase):
         """개발자 메뉴: 보스를 원하는 페이즈로 즉시 이동시킨다."""
         state = DEV_PHASE_STATES.get(phase, "idle")
+        # 개발자 이동도 사망 재시작 체크포인트로 반영한다.
+        if phase in ("phase1", "gimmick"):
+            self.game.boss_phase_checkpoint = "phase1"
+        elif phase in ("phase3", "phase3_story"):
+            self.game.boss_phase_checkpoint = "phase3"
+        else:
+            self.game.boss_phase_checkpoint = "phase2"
         boss = self.boss
+        boss.left, boss.right = self._boss_bounds
 
         # 이전 페이즈의 총알/수류탄/레이저를 정리한다.
         self.lasers = []
@@ -640,6 +731,7 @@ class BossPattern:
         self.aim_pos = None
         self.handled_bombs = set()
         self.game.bullets.clear()
+        self.energy_balls = []
         self.final_story_pending = False
         self.final_story_shown = False
         self.qte_done = False
@@ -695,6 +787,29 @@ class BossPattern:
         boss.hp = 66
         boss.phase_state = 2
         self.gimmick_done = True
+
+        if phase == "hp33":
+            # HP 33 = 2→3페이즈 경계이자 최종 QTE 발동 지점.
+            # 아래 phase2_skill2 설정을 그대로 통과하면 다음 프레임에 QTE가 시작된다.
+            boss.hp = 33
+            self.qte_done = False
+        elif phase == "phase3_story":
+            # QTE 성공 직후 쓰러진 상태. 1초 뒤 '3_final' 대사가 재생되고,
+            # 대사가 끝나면 3페이즈 탄막으로 진입한다.
+            boss.hp = 33
+            self.qte_done = True
+            self.final_story_pending = True
+            self.final_story_shown = False
+            boss.x = boss.right - boss.width * 0.5
+            boss.hovering = False
+            boss.float_offset = 0.0
+            boss.stunned = True
+            boss.stun_sheet = "retire2"
+            boss.anim_time = 0.0
+            self.game.camera_follow = "boss"
+            self._enter("phase2_down")
+            return
+
         if state == "phase2":
             self._enter("phase2")
             return
@@ -733,6 +848,12 @@ class BossPattern:
             boss.float_offset = 0.0
             boss.rise_time = 0.0
             self._enter("phase2_rise_again")
+        elif state == "phase3_barrage":
+            boss.hp = 33  # 3페이즈 시작 체력
+            self._begin_phase3()
+            boss.x = PHASE3_CENTER_X
+            boss.float_offset = PHASE3_FLOAT_HEIGHT
+            self._enter("phase3_barrage")
 
     def _laser_heights(self):
         """캐릭터가 밟을 수 있는 세 높이: 지면, 상자 1층, 상자 2층."""
@@ -931,6 +1052,171 @@ class BossPattern:
         boss.phase_state = 2
         if self.time >= PHASE2_ANIM_TIME:
             self._begin_phase2_skills()
+
+    # ------------------------------------------------------------------
+    # 3페이즈 탄막: 최종 대사 종료 → 중앙으로 부상 → 40초 탄막 → 붕괴
+    # ------------------------------------------------------------------
+    def _begin_phase3(self):
+        """보스를 맵 중앙으로 띄우고 탄막을 준비한다."""
+        boss = self.boss
+        self._clear_attack()
+        self.lasers = []
+        self.deadshot = None
+        self.rock = None
+        self.energy_balls = []
+        self.energy_timers = {"spiral": 0.0, "ring": 0.0}
+        self.energy_angle = 0.0
+        self.phase3_from_x = boss.x
+        self.game.boss_phase_checkpoint = "phase3"
+        self.gimmick_done = True
+        self.qte_done = True
+        self.final_story_pending = False
+
+        boss.alive = True
+        boss.stunned = False
+        boss.stun_sheet = None
+        boss.hp_locked = False
+        boss.hovering = True  # 부유 중에는 무적
+        boss.walking = False
+        boss.phase_state = 3
+        boss.anim_time = 0.0
+        boss.rise_time = 0.0  # Boss_Rising 으로 떠오른다
+        boss.float_offset = 0.0
+        boss.facing = -1
+        # 기존 보스 행동 경계는 오른쪽 구역이라 중앙 이동을 막는다.
+        boss.left = 0.0
+        boss.right = float(self.game.world.world_w)
+
+        # 무적 판정은 보스에게만 적용된다(hovering). 캐릭터는 에너지 볼을 피해야 한다.
+        self.game.bullets.clear()
+        self.game.camera_follow = "boss"
+        self._enter("phase3_start")
+
+    def _clamp_girl_to_screen(self):
+        """탄막 중 캐릭터가 보스가 비친 화면 밖으로 나가지 못하게 한다."""
+        girl = self.game.girl
+        left = self.game.camera + SCREEN_MARGIN
+        right = self.game.camera + SCREEN_WIDTH - SCREEN_MARGIN
+        girl.x = max(left, min(right, girl.x))
+
+    def _spawn_energy(self, angle, speed, phase=0.0):
+        boss = self.boss
+        sy = boss.y + boss.float_offset + 100.0
+        self.energy_balls.append(EnergyBall(
+            boss.x + math.cos(angle) * 24.0,
+            sy + math.sin(angle) * 24.0,
+            math.cos(angle) * speed,
+            math.sin(angle) * speed,
+            phase))
+
+    def _update_energy_balls(self, dt):
+        """에너지 볼을 이동시키고 캐릭터와 피격 판정을 한다."""
+        girl = self.game.girl
+        gx, gy, gw, gh = girl.rect()
+        r = ENERGY_BALL_HIT_RADIUS
+        for ball in self.energy_balls:
+            ball.update(dt)
+            if not ball.alive:
+                continue
+            if (ball.x + r > gx and ball.x - r < gx + gw
+                    and ball.y + r > gy and ball.y - r < gy + gh):
+                ball.alive = False
+                # 기존 피격 게이트(take_hit)를 그대로 사용해 무적/대쉬 판정을 유지한다.
+                if girl.take_hit(ball.x):
+                    self.game.sfx.play("female_deathsound.mp3")
+                    self.game.shake = max(self.game.shake, 9.0)
+        cam = self.game.camera
+        self.energy_balls = [
+            ball for ball in self.energy_balls
+            if ball.alive
+            and cam - 160.0 <= ball.x <= cam + SCREEN_WIDTH + 160.0
+            and -160.0 <= ball.y <= SCREEN_HEIGHT + 160.0
+        ]
+
+    def _state_phase3_start(self, dt):
+        """떠오르면서 맵 중앙으로 이동한다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        t = min(1.0, self.time / PHASE3_RISE_TIME)
+        eased = t * t * (3.0 - 2.0 * t)
+        boss.x = self.phase3_from_x + (PHASE3_CENTER_X - self.phase3_from_x) * eased
+        boss.float_offset = PHASE3_FLOAT_HEIGHT * eased
+        boss.walking = False
+        if t < 1.0:
+            return
+        boss.x = PHASE3_CENTER_X
+        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        self._clear_attack()
+        self.game.sfx.play("skill_sound.mp3", 0.7)
+        self._enter("phase3_barrage")
+
+    def _state_phase3_barrage(self, dt):
+        """40초 동안 회전 나선과 링을 섞어 쏜다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        boss.x = PHASE3_CENTER_X
+        boss.walking = False
+        if boss.attack_t is None:
+            self._clear_attack()
+            boss.play_attack("skill2")
+
+        self._update_energy_balls(dt)
+        timers = self.energy_timers
+
+        # 천천히 회전하는 3방 나선. 발사 간격이 넓어 틈으로 피할 수 있다.
+        timers["spiral"] += dt
+        while timers["spiral"] >= ENERGY_SPIRAL_INTERVAL:
+            timers["spiral"] -= ENERGY_SPIRAL_INTERVAL
+            self.energy_angle += math.radians(ENERGY_SPIRAL_TURN)
+            for i in range(ENERGY_SPIRAL_COUNT):
+                angle = self.energy_angle + math.tau * i / ENERGY_SPIRAL_COUNT
+                self._spawn_energy(angle, ENERGY_SPIRAL_SPEED)
+
+        # 4.5초마다 10방 링
+        timers["ring"] += dt
+        while timers["ring"] >= ENERGY_RING_INTERVAL:
+            timers["ring"] -= ENERGY_RING_INTERVAL
+            offset = self.energy_angle * 0.5
+            for i in range(ENERGY_RING_COUNT):
+                angle = offset + math.tau * i / ENERGY_RING_COUNT
+                self._spawn_energy(angle, ENERGY_RING_SPEED, phase=0.08 * i)
+
+        if self.time >= PHASE3_BARRAGE_TIME:
+            self._begin_phase3_collapse()
+
+    def _begin_phase3_collapse(self):
+        """탄막을 멈추고 바닥으로 내려와 쓰러진다."""
+        self._clear_attack()
+        self.boss.walking = False
+        self.energy_balls = []
+        self._enter("phase3_collapse")
+
+    def _state_phase3_collapse(self, dt):
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        t = min(1.0, self.time / PHASE3_COLLAPSE_TIME)
+        boss.float_offset = PHASE3_FLOAT_HEIGHT * (1.0 - t)
+        boss.walking = False
+        if t < 1.0:
+            return
+        boss.float_offset = 0.0
+        boss.hovering = False  # 쓰러지면서 무적 해제
+        boss.stunned = True
+        boss.stun_sheet = "retire2"
+        boss.anim_time = 0.0
+        self.game.shake = max(self.game.shake, 16.0)
+        self.game.sfx.play("bear_deathsound.mp3", 0.7)
+        self._enter("phase3_down")
+
+    def _state_phase3_down(self, dt):
+        """쓰러진 채로 유지한다. 플레이어가 공격해 마무리할 수 있다."""
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        self.boss.walking = False
 
     # ------------------------------------------------------------------
     # HP 34 미만 QTE (상자 1층 이동 → 경고 → 순서 입력 → 점프 → 전면 레이저)
@@ -1216,5 +1502,7 @@ class BossPattern:
             disc = art.disc((235, 40, 40))
             x = self.aim_pos[0] - camera_x + shake_x
             art.blit(disc, x, self.aim_pos[1], ELLIPSE_W, 92, 200)
+        for ball in self.energy_balls:
+            ball.draw(camera_x, shake_x)
 
         # 레이저는 draw_lasers()에서 보스 아래 레이어로 그린다.

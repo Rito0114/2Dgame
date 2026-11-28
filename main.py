@@ -39,7 +39,7 @@ from bench import Bench
 from box import Box
 from road import Road
 from scenery import BossScenery
-from boss_pattern import BossPattern, QTE_INPUT_TIME
+from boss_pattern import BossPattern, QTE_INPUT_TIME, PHASE3_BARRAGE_TIME
 import story
 
 WIDTH, HEIGHT = 1280, 720
@@ -54,7 +54,8 @@ PAUSE_ITEMS = ("resume", "options", "quit")
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
 DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
 DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
-                   "skill1", "skill2", "collapse", "down", "rise")
+                   "skill1", "skill2", "collapse", "down", "rise",
+                    "hp33", "phase3_story", "phase3")
 DEV_BOSS_PHASE_LABELS = {
     "phase1": "1페이즈",
     "gimmick": "기믹(HP 67)",
@@ -65,6 +66,9 @@ DEV_BOSS_PHASE_LABELS = {
     "collapse": "쓰러짐",
     "down": "쓰러짐 대기(6초)",
     "rise": "다시 일어남",
+    "hp33": "HP 33 (QTE 직전)",
+    "phase3_story": "3페이즈 시작 대사",
+    "phase3": "3페이즈 탄막",
 }
 # QTE 키 입력 (일반 조작과 충돌하지 않게 여기서 매핑한다).
 QTE_KEYS = {sdl2.SDLK_q: "Q", sdl2.SDLK_w: "W",
@@ -1024,6 +1028,7 @@ class Game:
 
         self.state = "title"
         self.boss_pattern = None
+        self.boss_phase_checkpoint = "phase1"  # 사망 후 재시작할 보스 페이즈
         self.pending_skill_unlock = False
         self.skill_popup_time = 0.0
         self.intro_mode = "title"
@@ -1116,6 +1121,7 @@ class Game:
                 self.state = "skill_unlock"
                 self.pending_skill_unlock = False
         self.play_time = 0.0
+        self.boss_phase_checkpoint = "phase1"
         self.camera = 0.0
         self.camera_follow = "girl"
         self.intro_time = 0.0
@@ -1139,6 +1145,24 @@ class Game:
         self.smoke_hit = False
         self.smoke_dead = False
         self.smoke_log = []
+        pico2d.hide_cursor()
+
+    def restart_boss_phase(self):
+        """사망 후 마지막으로 도달한 보스 페이즈부터 다시 시작한다."""
+        phase = getattr(self, "boss_phase_checkpoint", "phase1")
+        if self.boss_pattern is None or phase == "phase1":
+            self.start()
+            return
+        score, best = self.score, self.best_score
+        self.start(skip_story=True)
+        # start()는 점수와 체크포인트를 초기화하므로 보스전 값을 복원한다.
+        self.score, self.best_score = score, best
+        self.boss_phase_checkpoint = phase
+        self.boss_pattern.dev_set_phase(phase)
+        self.girl.respawn(160, STAND_Y)
+        self.girl.hp = self.girl.MAX_HP
+        self.state = "play"
+        self.girl.clear_keys()
         pico2d.hide_cursor()
 
     def next_stage(self):
@@ -2386,6 +2410,11 @@ class Game:
         self.text.draw(16, cx, y - 28,
                        "%d / %d" % (boss.hp, boss.max_hp),
                        (240, 200, 190), "center", shadow=None)
+        if (self.boss_pattern is not None
+                and self.boss_pattern.state == "phase3_barrage"):
+            remain = max(0.0, PHASE3_BARRAGE_TIME - self.boss_pattern.time)
+            self.text.draw(22, cx, y - 66, "ENERGY BARRAGE  %.1f" % remain,
+                           (180, 230, 255), "center")
 
     def _draw_fps(self, x, y, align="left"):
         if self.fps <= 0.0:
@@ -2566,8 +2595,12 @@ class Game:
         self.text.draw(24, WIDTH // 2, HEIGHT // 2 + 18,
                        "SCORE  %06d" % self.score, (230, 235, 250),
                        "center")
+        phase = getattr(self, "boss_phase_checkpoint", "phase1")
+        phase_num = {"phase1": 1, "phase2": 2, "phase3": 3}.get(phase, 1)
+        label = ("다시 시작" if self.boss_pattern is None
+                 else "%d페이즈부터 다시 시작" % phase_num)
         self.text.draw(20, WIDTH // 2, HEIGHT // 2 - 56,
-                       "R 키를 눌러 다시 시작", (175, 195, 225), "center")
+                       "R 키를 눌러 " + label, (175, 195, 225), "center")
 
 
 # ---------------------------------------------------------------------------
@@ -2687,7 +2720,7 @@ def main():
                         if game.state == "clear":
                             game.next_stage()
                         else:
-                            game.start()
+                            game.restart_boss_phase()
                 elif game.state == "options":
                     if ev.key in (sdl2.SDLK_ESCAPE, sdl2.SDLK_p):
                         game.close_options()
