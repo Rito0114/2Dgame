@@ -63,7 +63,7 @@ DEV_BOSS_PHASE_LABELS = {
     "skill1": "스킬1 부상",
     "skill2": "스킬2 레이저",
     "collapse": "쓰러짐",
-    "down": "쓰러짐 대기(10초)",
+    "down": "쓰러짐 대기(6초)",
     "rise": "다시 일어남",
 }
 VOLUME_STEP = max(1, audio.MAX_VOLUME // 20)  # 슬라이드 한 칸 = 5%
@@ -1175,6 +1175,11 @@ class Game:
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
             return
+        if self.story.key == "3_phase2" and self.boss_pattern is not None:
+            # 대사가 끝나면 남은 낙석 기절 시간에 상관없이 보스를 일어나게 한다.
+            notify = getattr(self.boss_pattern, "on_phase2_story_finished", None)
+            if notify is not None:
+                notify()
         self.story.finished = True
         self.state = "play"
         if self.pending_skill_unlock:

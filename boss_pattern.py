@@ -61,6 +61,7 @@ AIM_LOCK_BEFORE = 1.0
 GRENADE_SHAKE = 18.0  # 수류탄 폭발 시 화면 흔들림 진폭
 ROCK_FALL_TIME = 0.6
 ROCK_STUN_TIME = 5.0
+PHASE2_STORY_DELAY = 1.0  # 낙석으로 쓰러진 뒤 대사가 나오기까지의 시간
 PHASE2_FLOAT_HEIGHT = 190.0  # Skill1 로 떠오를 높이
 PHASE2_ANIM_TIME = RISING_TIME  # 일어나는 애니메이션이 끝날 때까지 유지
 PHASE2_MOVE_SPEED = 260.0  # 2페이즈 시작 시 오른쪽 끝까지 걷는 속도
@@ -73,14 +74,14 @@ DEADSHOT_SPEED = 1400.0
 # Skill2 중 레이저 패턴
 LASER_COUNT = 3  # 먼저 단독으로 발사하는 레이저 수
 LASER_DOUBLE_ROUNDS = 5  # 두 높이 동시 발사를 반복하는 횟수
-LASER_FAST_DOUBLE_ROUNDS = 5  # 마지막에 빠르게 발사하는 동시 발사 횟수
+LASER_FAST_DOUBLE_ROUNDS = 7  # 마지막에 빠르게 발사하는 동시 발사 횟수
 LASER_INTERVAL = 3.0  # 단독/동시 발사 간격
 LASER_FIRST_FAST_INTERVAL = 3.0  # 마지막 동시 발사 → 첫 빠른 동시 발사 간격
 LASER_FAST_INTERVAL = 1.5  # 그 이후 빠른 동시 발사 간격
 LASER_FAST_WARN_TIME = 1.0  # 빠른 동시 발사는 경고 1초
 LASER_FAST_ACTIVE_TIME = 0.5  # 빠른 동시 발사는 발사 0.5초
 PHASE2_COLLAPSE_TIME = 1.2  # 빠른 동시 발사 후 바닥으로 내려오는 시간
-PHASE2_DOWN_TIME = 10.0  # 쓰러져 있는 동안 무적이 풀리는 시간
+PHASE2_DOWN_TIME = 6.0  # 쓰러져 있는 동안 무적이 풀리는 시간
 LASER_WARN_TIME = 2.0  # 미리 경고를 띄우는 시간
 LASER_ACTIVE_TIME = 1.0  # 레이저 유지 시간
 LASER_HIT_HEIGHT = 40.0  # 피격 판정 높이
@@ -162,6 +163,7 @@ class BossPattern:
         self.laser_fast_rounds = 0  # 빠른 동시 발사 라운드 수
         self.laser_spawn_timer = 0.0
         self.gimmick_done = False  # 기믹 완료 후 HP 67이어도 재시작하지 않는다
+        self.phase2_story_shown = False  # 낙석 후 2페이즈 대사 재생 여부
 
     # ------------------------------------------------------------------
     # 공통 유틸
@@ -309,6 +311,7 @@ class BossPattern:
         self.rock = None
         self.deadshot = None
         self.handled_bombs = set()
+        self.phase2_story_shown = False
         self._enter("gimmick_start")
 
     def _next_volley(self):
@@ -478,28 +481,41 @@ class BossPattern:
             self.boss.stun_sheet = "retire2"
             self.boss.anim_time = 0.0
             self.game.shake = max(self.game.shake, 12.0)
+            self.phase2_story_shown = False
             self._enter("rock_stun_down")
 
     def _state_rock_stun_down(self, dt):
-        if self.time >= ROCK_STUN_TIME:
-            self.boss.stunned = False
-            self.boss.stun_sheet = None
-            self.boss.anim_time = 0.0
-            self.boss.rise_time = 0.0  # Boss_Rising 으로 일어난다
-            self.boss.phase_state = 2
-            self.boss.hp_locked = False
-            self.gimmick_done = True
-            # 1페이즈가 끝나면 캐릭터 체력을 전부 회복한다.
-            self.game.girl.hp = self.game.girl.MAX_HP
-            self.downtime_timer = DOWNTIME_INTERVAL
-            self.ranged_cooldown = RANGED_COOLDOWN
-            self.melee_cooldown = MELEE_COOLDOWN
-            self.aim_pos = None
-            self._enter("phase2")
-            # 대사가 준비된 게임이면 2페이즈 시작 컷신을 띄운다.
+        # 보스가 쓰러진 지 1초 뒤에 2페이즈 대사를 시작한다.
+        if (not self.phase2_story_shown
+                and self.time >= PHASE2_STORY_DELAY):
+            self.phase2_story_shown = True
             notify = getattr(self.game, "begin_phase2_story", None)
             if notify is not None:
                 notify()
+        if self.time >= ROCK_STUN_TIME:
+            self._finish_rock_stun()
+
+    def on_phase2_story_finished(self):
+        """2페이즈 대사가 끝나면 남은 기절 시간을 건너뛰고 바로 일어난다."""
+        if self.state == "rock_stun_down":
+            self._finish_rock_stun()
+
+    def _finish_rock_stun(self):
+        """낙석 기절을 끝내고 보스를 일어나게 한 뒤 2페이즈로 진입한다."""
+        self.boss.stunned = False
+        self.boss.stun_sheet = None
+        self.boss.anim_time = 0.0
+        self.boss.rise_time = 0.0  # Boss_Rising 으로 일어난다
+        self.boss.phase_state = 2
+        self.boss.hp_locked = False
+        self.gimmick_done = True
+        # 1페이즈가 끝나면 캐릭터 체력을 전부 회복한다.
+        self.game.girl.hp = self.game.girl.MAX_HP
+        self.downtime_timer = DOWNTIME_INTERVAL
+        self.ranged_cooldown = RANGED_COOLDOWN
+        self.melee_cooldown = MELEE_COOLDOWN
+        self.aim_pos = None
+        self._enter("phase2")
 
     def _begin_phase2_move(self):
         """보스가 오른쪽 끝으로 걸어가고 카메라가 보스를 따라간다."""
@@ -579,7 +595,12 @@ class BossPattern:
         boss.float_offset = 0.0
         boss.walking = False
         boss.anim_time = 0.0
-        boss.rise_time = 0.0
+        boss.hit_time = 0.0
+        boss.idle_time = 0.0
+        boss.entry_walking = False
+        boss.entry_idle = 0.0
+        # 기본은 완전히 일어선 자세. '다시 일어남' 페이즈에서만 rising 을 재생한다.
+        boss.rise_time = RISING_TIME
         boss.hit_cooldown = 0.0
         boss.facing = -1
         self._clear_attack()
