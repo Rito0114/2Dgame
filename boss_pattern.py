@@ -86,7 +86,8 @@ PHASE2_DOWN_TIME = 6.0  # 쓰러져 있는 동안 무적이 풀리는 시간
 
 # HP 34 미만 QTE: 상자 1층 이동 → 세 높이 경고 → 키 입력 → 점프 회피 → 전면 레이저
 QTE_HP_THRESHOLD = 34
-QTE_PLACE_TIME = 0.5  # 확대 전 캐릭터를 상자 1층으로 옮기는 시간
+QTE_RUN_SPEED = 620.0  # 상자까지 달려가는 속도
+QTE_PLACE_TIMEOUT = 3.0  # 배치 연출 전체 제한 시간
 QTE_WARN_TIME = 2.0  # 세 높이 경고 표시 시간
 QTE_INPUT_TIME = 3.0  # Q/W/E/R 순서 입력 제한 시간
 QTE_LASER_TIME = 1.5  # QTE 레이저 발사 유지 시간
@@ -119,8 +120,8 @@ LASER_FRAME_RIGHT_OFFSETS = (477, 476, 476, 476, 476,
 # 각 프레임의 알파 가중 중심(원본 px, 칸 아래쪽 기준).
 LASER_FRAME_CENTERS = (138, 141, 136, 135, 134,
                        168, 168, 169, 172, 170)
-# 레이저 셀의 화면 세로 길이. 세 높이가 서로 겹치지 않게 더 줄였다.
-LASER_CELL_DRAW_HEIGHT = 250.0
+# 레이저 셀의 화면 세로 길이. 세 높이가 겹치지 않는 범위에서 1.2배 키웠다.
+LASER_CELL_DRAW_HEIGHT = 300.0
 # 가로는 오른쪽 끝을 고정한 채 왼쪽으로만 1.5배 늘린다.
 LASER_WIDTH_SCALE = 1.5
 # 레이저 그림만 고정으로 위로 올려 그린다. 피격 판정 높이는 그대로 유지.
@@ -183,6 +184,7 @@ class BossPattern:
         self.phase2_story_shown = False  # 낙석 후 2페이즈 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
         self.qte_place_from = None  # 상자 1층으로 옮기기 전 캐릭터 위치
+        self.qte_place_phase = "run"  # run → jump: 달려간 뒤 점프해 올라간다
         self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
         self.qte_typed = 0  # 순서대로 입력한 글자 수
         self.qte_success = False
@@ -618,6 +620,7 @@ class BossPattern:
         self.game.bullets.clear()
         self.qte_done = False
         self.qte_place_from = None
+        self.qte_place_phase = "run"
         self.qte_keys = []
         self.qte_typed = 0
         self.qte_success = False
@@ -892,6 +895,7 @@ class BossPattern:
         self.qte_done = True
         girl = self.game.girl
         self.qte_place_from = (girl.x, girl.y)
+        self.qte_place_phase = "run"
         self.qte_keys = random.sample(QTE_KEY_POOL, 3)
         self.qte_typed = 0
         self.qte_success = False
@@ -927,21 +931,47 @@ class BossPattern:
         return self.game.girl.x, self.ground_y
 
     def _state_qte_place(self, dt):
-        """확대가 시작되기 전에 캐릭터를 상자 1층으로 옮기고 오른쪽을 보게 한다."""
+        """확대 전에 상자까지 달려간 뒤 점프해서 1층 위로 올라간다."""
         self.game.camera_follow = "boss"
         girl = self.game.girl
         tx, ty = self._qte_box_surface()
-        fx, fy = self.qte_place_from or (girl.x, girl.y)
-        t = min(1.0, self.time / QTE_PLACE_TIME)
-        girl.x = fx + (tx - fx) * t
-        girl.y = fy + (ty - fy) * t
-        girl.prev_y = girl.y
+
+        if self.qte_place_phase == "run":
+            # 지면을 달려가며 상자 아래까지 이동한다.
+            dx = tx - girl.x
+            step = QTE_RUN_SPEED * dt
+            girl.x += max(-step, min(step, dx))
+            girl.vx = QTE_RUN_SPEED if dx > 0.0 else -QTE_RUN_SPEED
+            girl.facing = 1 if dx >= 0.0 else -1
+            girl.y = self.ground_y
+            girl.prev_y = girl.y
+            girl.vy = 0.0
+            girl.on_ground = True
+            girl.floor = None
+            if abs(tx - girl.x) <= 12.0 or self.time > QTE_PLACE_TIMEOUT * 0.6:
+                # 상자 앞에서 멈춰 서서 점프한다.
+                girl.x = tx
+                girl.vx = 0.0
+                girl.bounce(girl.JUMP_V)
+                self.game.sfx.play("jump_sound.mp3", 0.7)
+                self.qte_place_phase = "jump"
+            return
+
+        # 점프 중에는 물리(중력/착지)가 그대로 동작한다.
         girl.vx = 0.0
-        girl.vy = 0.0
-        girl.facing = 1  # 오른쪽
-        girl.on_ground = True
-        girl.floor = None
-        if t >= 1.0:
+        girl.x = tx
+        if girl.on_ground and abs(girl.y - ty) <= 1.0:
+            girl.facing = 1  # 오른쪽
+            self._enter("qte_warn")
+        elif self.time > QTE_PLACE_TIMEOUT:
+            # 혹시 착지하지 못하면 안전하게 상자 위로 내려놓는다.
+            girl.x = tx
+            girl.y = ty
+            girl.prev_y = ty
+            girl.vy = 0.0
+            girl.on_ground = True
+            girl.floor = None
+            girl.facing = 1
             self._enter("qte_warn")
 
     def qte_key(self, key):
