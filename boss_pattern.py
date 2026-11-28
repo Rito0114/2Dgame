@@ -83,15 +83,17 @@ LASER_FAST_ACTIVE_TIME = 0.5  # 빠른 동시 발사는 발사 0.5초
 PHASE2_COLLAPSE_TIME = 1.2  # 빠른 동시 발사 후 바닥으로 내려오는 시간
 PHASE2_DOWN_TIME = 6.0  # 쓰러져 있는 동안 무적이 풀리는 시간
 
-# HP 34 미만 QTE: 세 높이 경고 → 키 입력 → 점프 회피 → 전면 레이저
+# HP 34 미만 QTE: 상자 1층 이동 → 세 높이 경고 → 키 입력 → 점프 회피 → 전면 레이저
 QTE_HP_THRESHOLD = 34
+QTE_PLACE_TIME = 0.5  # 확대 전 캐릭터를 상자 1층으로 옮기는 시간
 QTE_WARN_TIME = 2.0  # 세 높이 경고 표시 시간
 QTE_INPUT_TIME = 3.0  # Q/W/E/R 순서 입력 제한 시간
 QTE_LASER_TIME = 1.5  # QTE 레이저 발사 유지 시간
 QTE_KEY_POOL = ("Q", "W", "E", "R")
 QTE_SAFE_MARGIN = 70.0  # 가장 높은 레이저 위에 유지할 여유 높이
 QTE_JUMP_MARGIN = 90.0  # 안전 높이보다 더 올라가는 점프 여유 높이
-QTE_STATES = ("qte_warn", "qte_input", "qte_jump", "qte_fire", "qte_land")
+QTE_STATES = ("qte_place", "qte_warn", "qte_input",
+              "qte_jump", "qte_fire", "qte_land")
 
 LASER_WARN_TIME = 2.0  # 미리 경고를 띄우는 시간
 LASER_ACTIVE_TIME = 1.0  # 레이저 유지 시간
@@ -176,6 +178,7 @@ class BossPattern:
         self.gimmick_done = False  # 기믹 완료 후 HP 67이어도 재시작하지 않는다
         self.phase2_story_shown = False  # 낙석 후 2페이즈 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
+        self.qte_place_from = None  # 상자 1층으로 옮기기 전 캐릭터 위치
         self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
         self.qte_typed = 0  # 순서대로 입력한 글자 수
         self.qte_success = False
@@ -609,6 +612,7 @@ class BossPattern:
         self.handled_bombs = set()
         self.game.bullets.clear()
         self.qte_done = False
+        self.qte_place_from = None
         self.qte_keys = []
         self.qte_typed = 0
         self.qte_success = False
@@ -866,11 +870,13 @@ class BossPattern:
             self._begin_phase2_skills()
 
     # ------------------------------------------------------------------
-    # HP 34 미만 QTE (세 높이 경고 → 순서 입력 → 점프 회피 → 전면 레이저)
+    # HP 34 미만 QTE (상자 1층 이동 → 경고 → 순서 입력 → 점프 → 전면 레이저)
     # ------------------------------------------------------------------
     def _begin_qte(self):
-        """보스를 다시 공중에 띄우고 세 높이 경고와 키 입력을 시작한다."""
+        """보스를 띄우고 캐릭터를 상자 1층으로 옮긴 뒤 QTE를 시작한다."""
         self.qte_done = True
+        girl = self.game.girl
+        self.qte_place_from = (girl.x, girl.y)
         self.qte_keys = random.sample(QTE_KEY_POOL, 3)
         self.qte_typed = 0
         self.qte_success = False
@@ -894,7 +900,34 @@ class BossPattern:
         boss.play_attack("skill1")
         self.game.shake = max(self.game.shake, 10.0)
         self.game.sfx.play("skill_sound.mp3", 0.7)
-        self._enter("qte_warn")
+        self._enter("qte_place")
+
+    def _qte_box_surface(self):
+        """상자 1층 윗면 가운데의 (x, y)를 돌려준다."""
+        for kind, prop, cx in self.game.world.furniture:
+            if kind == "high":
+                left, width, top = prop.level_surface(1)
+                return cx + left + width * 0.5, top
+        # 상자가 없으면 현재 지면을 사용한다.
+        return self.game.girl.x, self.ground_y
+
+    def _state_qte_place(self, dt):
+        """확대가 시작되기 전에 캐릭터를 상자 1층으로 옮기고 오른쪽을 보게 한다."""
+        self.game.camera_follow = "boss"
+        girl = self.game.girl
+        tx, ty = self._qte_box_surface()
+        fx, fy = self.qte_place_from or (girl.x, girl.y)
+        t = min(1.0, self.time / QTE_PLACE_TIME)
+        girl.x = fx + (tx - fx) * t
+        girl.y = fy + (ty - fy) * t
+        girl.prev_y = girl.y
+        girl.vx = 0.0
+        girl.vy = 0.0
+        girl.facing = 1  # 오른쪽
+        girl.on_ground = True
+        girl.floor = None
+        if t >= 1.0:
+            self._enter("qte_warn")
 
     def qte_key(self, key):
         """QTE 중 Q/W/E/R 입력을 받는다. 처리했으면 True 를 돌려준다."""
