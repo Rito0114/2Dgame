@@ -12,6 +12,7 @@ idle / melee / ranged / downtime / gimmick_start / grenade
 / aimed_grenade / rock_stun / rock_stun_down / phase2
 """
 
+import itertools
 import math
 import os
 import random
@@ -118,8 +119,10 @@ LASER_FRAME_RIGHT_OFFSETS = (477, 476, 476, 476, 476,
 # 각 프레임의 알파 가중 중심(원본 px, 칸 아래쪽 기준).
 LASER_FRAME_CENTERS = (138, 141, 136, 135, 134,
                        168, 168, 169, 172, 170)
-# 절반으로 줄인 레이저 셀의 화면 세로 길이 (가로는 화면 전체).
-LASER_CELL_DRAW_HEIGHT = 534.0
+# 레이저 셀의 화면 세로 길이. 세 높이가 서로 겹치지 않게 더 줄였다.
+LASER_CELL_DRAW_HEIGHT = 250.0
+# 가로는 오른쪽 끝을 고정한 채 왼쪽으로만 1.5배 늘린다.
+LASER_WIDTH_SCALE = 1.5
 # 레이저 그림만 고정으로 위로 올려 그린다. 피격 판정 높이는 그대로 유지.
 LASER_DRAW_Y_OFFSET = 64.0
 
@@ -171,6 +174,7 @@ class BossPattern:
         self.deadshot = None
         self.move_target_x = 0.0  # 2페이즈 오른쪽 끝 이동 목표
         self.lasers = []  # Skill2 레이저 {"t", "y", "hit"}
+        self.last_laser_combo = None  # 직전 발사의 위치 조합 (frozenset)
         self.laser_count = 0  # 단독 발사로 생성한 레이저 수
         self.laser_double_rounds = 0  # 동시 발사 라운드 수
         self.laser_fast_rounds = 0  # 빠른 동시 발사 라운드 수
@@ -602,6 +606,7 @@ class BossPattern:
 
         # 이전 페이즈의 총알/수류탄/레이저를 정리한다.
         self.lasers = []
+        self.last_laser_combo = None
         self.laser_count = 0
         self.laser_double_rounds = 0
         self.laser_fast_rounds = 0
@@ -720,10 +725,24 @@ class BossPattern:
                 return index
         return len(LASER_FRAME_TIMES) - 1
 
+    def _choose_laser_heights(self, count):
+        """직전 발사와 같은 위치 조합은 피해서 높이를 고른다.
+
+        조합은 순서 없이 비교한다. 선택지가 하나뿐이면 어쩔 수 없이 쓴다.
+        """
+        heights = self._laser_heights()
+        combos = [frozenset(c) for c in itertools.combinations(heights, count)]
+        if not combos:
+            return [random.choice(heights) for _ in range(count)]
+        candidates = [c for c in combos if c != self.last_laser_combo]
+        chosen = random.choice(candidates or combos)
+        self.last_laser_combo = chosen
+        return list(chosen)
+
     def _spawn_laser(self):
         self.lasers.append({
             "t": 0.0,
-            "y": random.choice(self._laser_heights()),
+            "y": self._choose_laser_heights(1)[0],
             "hit": False,
             "warn": LASER_WARN_TIME,
             "active": LASER_ACTIVE_TIME,
@@ -733,11 +752,7 @@ class BossPattern:
 
     def _spawn_double_laser(self, fast=False):
         """세 높이 중 서로 다른 두 곳에 레이저를 동시에 발사한다."""
-        heights = self._laser_heights()
-        if len(heights) >= 2:
-            chosen = random.sample(heights, 2)
-        else:
-            chosen = random.choices(heights, k=2)
+        chosen = self._choose_laser_heights(2)
         warn = LASER_FAST_WARN_TIME if fast else LASER_WARN_TIME
         active = LASER_FAST_ACTIVE_TIME if fast else LASER_ACTIVE_TIME
         for y in chosen:
@@ -1060,19 +1075,19 @@ class BossPattern:
             top = int(round(row * _laser_sheet.h / LASER_ROWS))
             bottom = int(round((row + 1) * _laser_sheet.h / LASER_ROWS))
             cell_w, cell_h = right - left, bottom - top
-            scale_x = SCREEN_WIDTH / cell_w
+            draw_width = SCREEN_WIDTH * LASER_WIDTH_SCALE
+            scale_x = draw_width / cell_w
             scale_y = LASER_CELL_DRAW_HEIGHT / cell_h
-            # 프레임마다 빔의 오른쪽 끝을 화면 오른쪽에 고정한다.
-            # 왼쪽 시작점은 빔 길이에 따라 자연스럽게 늘어나고 줄어든다.
+            # 빔의 오른쪽 끝은 화면 오른쪽에 고정하고, 늘어난만큼 왼쪽으로만 확장한다.
             dest_left = (SCREEN_WIDTH + shake_x
                          - LASER_FRAME_RIGHT_OFFSETS[frame] * scale_x)
-            dest_center_x = dest_left + SCREEN_WIDTH * 0.5
+            dest_center_x = dest_left + draw_width * 0.5
             center_y = (draw_y
                         + (cell_h * 0.5 - LASER_FRAME_CENTERS[frame]) * scale_y)
             _laser_sheet.clip_composite_draw(
                 left, _laser_sheet.h - bottom, cell_w, cell_h, 0.0, "",
                 dest_center_x, center_y,
-                SCREEN_WIDTH, LASER_CELL_DRAW_HEIGHT)
+                draw_width, LASER_CELL_DRAW_HEIGHT)
 
     def draw(self, art, camera_x, shake_x):
         global _stone_image
