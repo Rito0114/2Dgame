@@ -71,8 +71,16 @@ SKILL2_DURATION = BOSS_SPRITES["skill2"].duration
 DEADSHOT_SPEED = 1400.0
 
 # Skill2 중 레이저 패턴
-LASER_COUNT = 10  # 총 발동 횟수
-LASER_INTERVAL = 3.0  # 레이저 생성 간격
+LASER_COUNT = 3  # 먼저 단독으로 발사하는 레이저 수
+LASER_DOUBLE_ROUNDS = 5  # 두 높이 동시 발사를 반복하는 횟수
+LASER_FAST_DOUBLE_ROUNDS = 5  # 마지막에 빠르게 발사하는 동시 발사 횟수
+LASER_INTERVAL = 3.0  # 단독/동시 발사 간격
+LASER_FIRST_FAST_INTERVAL = 3.0  # 마지막 동시 발사 → 첫 빠른 동시 발사 간격
+LASER_FAST_INTERVAL = 1.5  # 그 이후 빠른 동시 발사 간격
+LASER_FAST_WARN_TIME = 1.0  # 빠른 동시 발사는 경고 1초
+LASER_FAST_ACTIVE_TIME = 0.5  # 빠른 동시 발사는 발사 0.5초
+PHASE2_COLLAPSE_TIME = 1.2  # 빠른 동시 발사 후 바닥으로 내려오는 시간
+PHASE2_DOWN_TIME = 10.0  # 쓰러져 있는 동안 무적이 풀리는 시간
 LASER_WARN_TIME = 2.0  # 미리 경고를 띄우는 시간
 LASER_ACTIVE_TIME = 1.0  # 레이저 유지 시간
 LASER_HIT_HEIGHT = 40.0  # 피격 판정 높이
@@ -104,7 +112,21 @@ LASER_DRAW_Y_OFFSET = 64.0
 BOMB_MARGIN = ELLIPSE_W * 0.5
 AIM_STATES = ("gimmick_start", "grenade", "aimed_grenade",
               "rock_stun", "rock_stun_down", "phase2",
-              "phase2_move_right", "phase2_skill1", "phase2_skill2")
+              "phase2_move_right", "phase2_skill1", "phase2_skill2",
+              "phase2_collapse", "phase2_down", "phase2_rise_again")
+
+# 개발자 메뉴에서 이동할 수 있는 보스 페이즈 → 실제 상태 이름.
+DEV_PHASE_STATES = {
+    "phase1": "idle",
+    "gimmick": "gimmick_start",
+    "phase2": "phase2",
+    "move_right": "phase2_move_right",
+    "skill1": "phase2_skill1",
+    "skill2": "phase2_skill2",
+    "collapse": "phase2_collapse",
+    "down": "phase2_down",
+    "rise": "phase2_rise_again",
+}
 
 
 class BossPattern:
@@ -135,7 +157,9 @@ class BossPattern:
         self.deadshot = None
         self.move_target_x = 0.0  # 2페이즈 오른쪽 끝 이동 목표
         self.lasers = []  # Skill2 레이저 {"t", "y", "hit"}
-        self.laser_count = 0  # 지금까지 생성한 레이저 수
+        self.laser_count = 0  # 단독 발사로 생성한 레이저 수
+        self.laser_double_rounds = 0  # 동시 발사 라운드 수
+        self.laser_fast_rounds = 0  # 빠른 동시 발사 라운드 수
         self.laser_spawn_timer = 0.0
         self.gimmick_done = False  # 기믹 완료 후 HP 67이어도 재시작하지 않는다
 
@@ -522,10 +546,102 @@ class BossPattern:
             self.boss.float_offset = PHASE2_FLOAT_HEIGHT
             self.lasers = []
             self.laser_count = 0
+            self.laser_double_rounds = 0
+            self.laser_fast_rounds = 0
             self.laser_spawn_timer = 0.0
             self._clear_attack()
             self.boss.play_attack("skill2")
             self._enter("phase2_skill2")
+
+    def dev_set_phase(self, phase):
+        """개발자 메뉴: 보스를 원하는 페이즈로 즉시 이동시킨다."""
+        state = DEV_PHASE_STATES.get(phase, "idle")
+        boss = self.boss
+
+        # 이전 페이즈의 총알/수류탄/레이저를 정리한다.
+        self.lasers = []
+        self.laser_count = 0
+        self.laser_double_rounds = 0
+        self.laser_fast_rounds = 0
+        self.laser_spawn_timer = 0.0
+        self.deadshot = None
+        self.rock = None
+        self.aim_pos = None
+        self.handled_bombs = set()
+        self.game.bullets.clear()
+
+        boss.alive = True
+        boss.death_time = 0.0
+        boss.hp_locked = False
+        boss.stunned = False
+        boss.stun_sheet = None
+        boss.hovering = False
+        boss.float_offset = 0.0
+        boss.walking = False
+        boss.anim_time = 0.0
+        boss.rise_time = 0.0
+        boss.hit_cooldown = 0.0
+        boss.facing = -1
+        self._clear_attack()
+        self.game.camera_follow = "girl"
+        self.game.girl.hp = self.game.girl.MAX_HP
+
+        if state == "idle":
+            boss.hp = boss.max_hp
+            boss.phase_state = 1
+            self.gimmick_done = False
+            self._enter("idle")
+            return
+
+        if state == "gimmick_start":
+            boss.hp = GIMMICK_HP
+            boss.phase_state = 1
+            self.gimmick_done = False
+            self._begin_gimmick()
+            return
+
+        # 2페이즈 이후는 HP 66(기믹 종료 직후 체력)으로 맞춘다.
+        boss.hp = 66
+        boss.phase_state = 2
+        self.gimmick_done = True
+        if state == "phase2":
+            self._enter("phase2")
+            return
+
+        target_x = boss.right - boss.width * 0.5
+        if state == "phase2_move_right":
+            boss.x = max(boss.left + boss.width * 0.5, target_x - 400.0)
+            self._begin_phase2_move()
+            return
+
+        boss.x = target_x
+        boss.facing = -1
+        self.game.camera_follow = "boss"
+        if state == "phase2_skill1":
+            boss.hovering = True
+            boss.float_offset = 0.0
+            self._begin_phase2_skills()
+        elif state == "phase2_skill2":
+            boss.hovering = True
+            boss.float_offset = PHASE2_FLOAT_HEIGHT
+            self._clear_attack()
+            boss.play_attack("skill2")
+            self._enter("phase2_skill2")
+        elif state == "phase2_collapse":
+            boss.hovering = True
+            boss.float_offset = PHASE2_FLOAT_HEIGHT
+            self._begin_collapse()
+        elif state == "phase2_down":
+            boss.hovering = False
+            boss.float_offset = 0.0
+            boss.stunned = True
+            boss.stun_sheet = "retire2"
+            self._enter("phase2_down")
+        elif state == "phase2_rise_again":
+            boss.hovering = False
+            boss.float_offset = 0.0
+            boss.rise_time = 0.0
+            self._enter("phase2_rise_again")
 
     def _laser_heights(self):
         """캐릭터가 밟을 수 있는 세 높이: 지면, 상자 1층, 상자 2층."""
@@ -538,12 +654,15 @@ class BossPattern:
         return heights
 
     @staticmethod
-    def _laser_frame(t):
-        """발사 경과 시간을 0~9 프레임 번호로 바꾼다."""
+    def _laser_frame(t, speed=1.0):
+        """발사 경과 시간을 0~9 프레임 번호로 바꾼다.
+
+        speed=2 는 발사 시간이 절반(0.5초)인 빠른 동시 발사용이다.
+        """
         elapsed = 0.0
         for index, duration in enumerate(LASER_FRAME_TIMES):
             elapsed += duration
-            if t < elapsed:
+            if t * speed < elapsed:
                 return index
         return len(LASER_FRAME_TIMES) - 1
 
@@ -552,32 +671,82 @@ class BossPattern:
             "t": 0.0,
             "y": random.choice(self._laser_heights()),
             "hit": False,
+            "warn": LASER_WARN_TIME,
+            "active": LASER_ACTIVE_TIME,
         })
         self.laser_count += 1
         self.game.sfx.play("skill_sound.mp3", 0.3)
 
-    def _update_lasers(self, dt):
-        """3초마다 레이저를 만들고, 2초 경고 후 2초 동안 피격 판정한다."""
+    def _spawn_double_laser(self, fast=False):
+        """세 높이 중 서로 다른 두 곳에 레이저를 동시에 발사한다."""
+        heights = self._laser_heights()
+        if len(heights) >= 2:
+            chosen = random.sample(heights, 2)
+        else:
+            chosen = random.choices(heights, k=2)
+        warn = LASER_FAST_WARN_TIME if fast else LASER_WARN_TIME
+        active = LASER_FAST_ACTIVE_TIME if fast else LASER_ACTIVE_TIME
+        for y in chosen:
+            self.lasers.append({
+                "t": 0.0, "y": y, "hit": False,
+                "warn": warn, "active": active,
+            })
+        if fast:
+            self.laser_fast_rounds += 1
+        else:
+            self.laser_double_rounds += 1
+        self.game.sfx.play("skill_sound.mp3", 0.3)
+
+    def _laser_spawn_phase(self):
+        """지금 발사할 단계와 그 간격을 돌려준다."""
         if self.laser_count < LASER_COUNT:
-            self.laser_spawn_timer += dt
-            if self.laser_spawn_timer >= LASER_INTERVAL:
-                self.laser_spawn_timer -= LASER_INTERVAL
+            return "single", LASER_INTERVAL
+        if self.laser_double_rounds < LASER_DOUBLE_ROUNDS:
+            return "double", LASER_INTERVAL
+        if self.laser_fast_rounds < LASER_FAST_DOUBLE_ROUNDS:
+            # 첫 빠른 발사만 마지막 일반 동시 발사 후 3초 뒤에 나오고,
+            # 그다음부터는 1.5초 간격으로 연달아 발사한다.
+            interval = (LASER_FIRST_FAST_INTERVAL
+                        if self.laser_fast_rounds == 0
+                        else LASER_FAST_INTERVAL)
+            return "fast", interval
+        return "idle", LASER_FAST_INTERVAL
+
+    def _update_lasers(self, dt):
+        """단독 3회 → 동시 5회 → 빠른 동시 5회 순으로 발사한다.
+
+        일반 레이저는 경고 2초/발사 1초, 빠른 동시 발사는 경고 1초/발사 0.5초다.
+        빠른 동시 발사는 첫 회만 3초 뒤에, 이후에는 1.5초 간격으로 나온다.
+        """
+        phase, interval = self._laser_spawn_phase()
+        self.laser_spawn_timer += dt
+        if self.laser_spawn_timer >= interval:
+            self.laser_spawn_timer -= interval
+            if phase == "single":
                 self._spawn_laser()
+            elif phase == "double":
+                self._spawn_double_laser()
+            elif phase == "fast":
+                self._spawn_double_laser(fast=True)
 
         girl = self.game.girl
-        end = LASER_WARN_TIME + LASER_ACTIVE_TIME
+        alive = []
         for laser in self.lasers:
             laser["t"] += dt
-            if laser["t"] < LASER_WARN_TIME or laser["t"] >= end:
+            warn = laser.get("warn", LASER_WARN_TIME)
+            active = laser.get("active", LASER_ACTIVE_TIME)
+            end = warn + active
+            if laser["t"] >= end:
                 continue
-            if laser["hit"]:
+            alive.append(laser)
+            if laser["t"] < warn or laser["hit"]:
                 continue
             # 그 높이에 서 있는 캐릭터만 맞는다.
             if abs(girl.y - laser["y"]) <= LASER_HIT_HEIGHT:
                 if girl.take_hit(laser["y"]):
                     laser["hit"] = True
                     self.game.shake = max(self.game.shake, 6.0)
-        self.lasers = [laser for laser in self.lasers if laser["t"] < end]
+        self.lasers = alive
 
     def _state_phase2_skill2(self, dt):
         """Skill2 애니메이션을 계속 반복한다. 카메라는 보스에 고정된다."""
@@ -593,6 +762,59 @@ class BossPattern:
             self._clear_attack()
             self.boss.play_attack("skill2")
 
+        # 빠른 동시 발사 5회가 모두 끝나면 쓰러짐 연출로 넘어간다.
+        if (self.laser_count >= LASER_COUNT
+                and self.laser_double_rounds >= LASER_DOUBLE_ROUNDS
+                and self.laser_fast_rounds >= LASER_FAST_DOUBLE_ROUNDS
+                and not self.lasers):
+            self._begin_collapse()
+
+    def _begin_collapse(self):
+        """바닥으로 내려와 쓰러지는 연출을 시작한다."""
+        self._clear_attack()
+        self.boss.walking = False
+        self.lasers = []
+        self._enter("phase2_collapse")
+
+    def _state_phase2_collapse(self, dt):
+        """공중에서 땅으로 내려온 뒤 쓰러진다. 클리어는 되지 않는다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        t = min(1.0, self.time / PHASE2_COLLAPSE_TIME)
+        boss.float_offset = PHASE2_FLOAT_HEIGHT * (1.0 - t)
+        boss.walking = False
+        if t < 1.0:
+            return
+        boss.float_offset = 0.0
+        # 쓰러진 동안에는 부유 무적을 해제해 공격할 수 있게 한다.
+        boss.hovering = False
+        boss.stunned = True
+        boss.stun_sheet = "retire2"
+        boss.anim_time = 0.0
+        self.game.shake = max(self.game.shake, 14.0)
+        self.game.sfx.play("bear_deathsound.mp3", 0.6)
+        self._enter("phase2_down")
+
+    def _state_phase2_down(self, dt):
+        """10초 동안 쓰러져 있다가 다시 일어선다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        if self.time < PHASE2_DOWN_TIME:
+            return
+        boss.stunned = False
+        boss.stun_sheet = None
+        boss.anim_time = 0.0
+        boss.rise_time = 0.0  # Boss_Rising 으로 다시 일어난다
+        self._enter("phase2_rise_again")
+
+    def _state_phase2_rise_again(self, dt):
+        """일어나는 모션이 끝나면 Skill1으로 다시 떠오른다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        boss.phase_state = 2
+        if self.time >= PHASE2_ANIM_TIME:
+            self._begin_phase2_skills()
+
     # ------------------------------------------------------------------
     # 그리기
     # ------------------------------------------------------------------
@@ -600,23 +822,28 @@ class BossPattern:
         """레이저는 항상 보스보다 아래 레이어에 그린다."""
         global _laser_sheet
         for laser in self.lasers:
+            # 경고와 레이저 그림 모두 같은 시각적 높이에 둔다.
+            # 피격 판정은 laser["y"] 그대로 사용한다.
+            draw_y = laser["y"] + LASER_DRAW_Y_OFFSET
             t = laser["t"]
-            if t < LASER_WARN_TIME:
-                # 깜빡이는 빨간 사각형으로 2초 전에 미리 경고한다.
+            warn = laser.get("warn", LASER_WARN_TIME)
+            active = laser.get("active", LASER_ACTIVE_TIME)
+            if t < warn:
+                # 깜빡이는 빨간 사각형으로 미리 경고한다.
                 alpha = 110 if int(t * 8) % 2 == 0 else 55
                 pico2d.draw_rectangle(
-                    shake_x, laser["y"] - 22,
-                    SCREEN_WIDTH + shake_x, laser["y"] + 22,
+                    shake_x, draw_y - 22,
+                    SCREEN_WIDTH + shake_x, draw_y + 22,
                     *LASER_WARN_COLOR, alpha, filled=True)
                 continue
 
-            active_t = t - LASER_WARN_TIME
-            if active_t < 0.0 or active_t >= LASER_ACTIVE_TIME:
+            active_t = t - warn
+            if active_t < 0.0 or active_t >= active:
                 continue
             if _laser_sheet is None:
                 _laser_sheet = pico2d.load_image(LASER_ANIME_FILE)
 
-            frame = self._laser_frame(active_t)
+            frame = self._laser_frame(active_t, LASER_ACTIVE_TIME / active)
             col = frame % LASER_COLS
             row = frame // LASER_COLS
             left = int(round(col * _laser_sheet.w / LASER_COLS))
@@ -631,8 +858,7 @@ class BossPattern:
             dest_left = (SCREEN_WIDTH + shake_x
                          - LASER_FRAME_RIGHT_OFFSETS[frame] * scale_x)
             dest_center_x = dest_left + SCREEN_WIDTH * 0.5
-            # 피격 판정(laser["y"])은 건드리지 않고 그림 위치만 고정으로 올린다.
-            center_y = (laser["y"] + LASER_DRAW_Y_OFFSET
+            center_y = (draw_y
                         + (cell_h * 0.5 - LASER_FRAME_CENTERS[frame]) * scale_y)
             _laser_sheet.clip_composite_draw(
                 left, _laser_sheet.h - bottom, cell_w, cell_h, 0.0, "",

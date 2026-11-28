@@ -52,7 +52,20 @@ STAND_Y = GROUND - FLOAT_DROP
 FPS = 60
 PAUSE_ITEMS = ("resume", "options", "quit")
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
-DEV_ITEMS = ("invincible", "free_stage", "no_cooldown")
+DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
+DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
+                   "skill1", "skill2", "collapse", "down", "rise")
+DEV_BOSS_PHASE_LABELS = {
+    "phase1": "1페이즈",
+    "gimmick": "기믹(HP 67)",
+    "phase2": "2페이즈 시작",
+    "move_right": "오른쪽 이동",
+    "skill1": "스킬1 부상",
+    "skill2": "스킬2 레이저",
+    "collapse": "쓰러짐",
+    "down": "쓰러짐 대기(10초)",
+    "rise": "다시 일어남",
+}
 VOLUME_STEP = max(1, audio.MAX_VOLUME // 20)  # 슬라이드 한 칸 = 5%
 # 예시 PNG에서 측정한 대사 위치(1920x1080 → 1280x720).
 STORY_TEXT_X = 373
@@ -1012,6 +1025,7 @@ class Game:
         # 개발자 메뉴(F11) 설정. 스테이지를 바꿔도 유지된다.
         self.dev_index = 0
         self.dev_prev_state = None
+        self.dev_boss_phase_index = 0
         self.dev_invincible = False
         self.dev_free_stage = False
         self.dev_no_cooldown = False
@@ -1278,11 +1292,28 @@ class Game:
             self.girl.dev_invincible = self.dev_invincible
         elif item == "free_stage":
             self.dev_free_stage = not self.dev_free_stage
-        else:
+        elif item == "no_cooldown":
             self.dev_no_cooldown = not self.dev_no_cooldown
             self.girl.dev_no_cooldown = self.dev_no_cooldown
             if self.dev_no_cooldown:
                 self.girl.dash_cooldown = 0.0
+        else:
+            self.apply_dev_boss_phase()
+
+    def cycle_dev_boss_phase(self, direction):
+        """개발자 메뉴에서 이동할 보스 페이즈를 바꾼다."""
+        self.dev_boss_phase_index = ((self.dev_boss_phase_index + direction)
+                                     % len(DEV_BOSS_PHASES))
+
+    def apply_dev_boss_phase(self):
+        """선택한 보스 페이즈로 즉시 이동하고 게임으로 돌아간다."""
+        if self.boss_pattern is None or self.world.boss is None:
+            return
+        phase = DEV_BOSS_PHASES[self.dev_boss_phase_index]
+        self.boss_pattern.dev_set_phase(phase)
+        self.state = "play"
+        self.dev_prev_state = None
+        pico2d.hide_cursor()
 
     def cycle_dev_stage(self, direction):
         """개발자 메뉴에서 스테이지를 바꾸고 해당 스테이지 시나리오부터 시작한다."""
@@ -1360,13 +1391,14 @@ class Game:
 
     def dev_item_rects(self):
         cx, cy = WIDTH // 2, HEIGHT // 2
-        return [(cx - 250, cy + 42 - i * 52 - 20, 500, 40)
+        return [(cx - 250, cy + 50 - i * 44 - 20, 500, 40)
                 for i in range(len(DEV_ITEMS))]
 
     def dev_stage_button_rects(self):
+        """스테이지/보스 페이즈 선택에 함께 쓰는 좌우 화살표 버튼."""
         cx, cy = WIDTH // 2, HEIGHT // 2
-        return ((cx - 170, cy - 122, 48, 34),
-                (cx + 122, cy - 122, 48, 34))
+        return ((cx - 170, cy - 138, 48, 30),
+                (cx + 122, cy - 138, 48, 30))
 
     def handle_mouse_hover(self, ev):
         """메뉴 위에 마우스를 올리면 해당 항목을 선택한다."""
@@ -1442,7 +1474,14 @@ class Game:
                 self.dev_index = idx
                 self.toggle_dev_option()
                 return True
-            if self.dev_free_stage:
+            if (DEV_ITEMS[self.dev_index] == "boss_phase"
+                    and self.boss_pattern is not None):
+                left_rect, right_rect = self.dev_stage_button_rects()
+                if in_rect(x, y, left_rect):
+                    self.cycle_dev_boss_phase(-1)
+                elif in_rect(x, y, right_rect):
+                    self.cycle_dev_boss_phase(1)
+            elif self.dev_free_stage:
                 left_rect, right_rect = self.dev_stage_button_rects()
                 if in_rect(x, y, left_rect):
                     self.cycle_dev_stage(-1)
@@ -2284,7 +2323,7 @@ class Game:
                        (120, 136, 172), "center", shadow=None)
 
     def _draw_dev_menu(self):
-        """개발자 메뉴(F11): 무적 / 자유로운 스테이지 이동 / 스킬 쿨타임 0초."""
+        """개발자 메뉴(F11): 무적 / 스테이지 이동 / 쿨타임 / 보스 페이즈 이동."""
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 180,
                               filled=True)
         cx, cy = WIDTH // 2, HEIGHT // 2
@@ -2298,6 +2337,7 @@ class Game:
             "invincible": "무적",
             "free_stage": "자유롭게 스테이지 이동",
             "no_cooldown": "스킬 쿨타임 0초",
+            "boss_phase": "보스 페이즈 이동",
         }
         flags = {
             "invincible": self.dev_invincible,
@@ -2308,25 +2348,34 @@ class Game:
             selected = i == self.dev_index
             color = (255, 236, 190) if selected else (150, 160, 190)
             marker = "> " if selected else "  "
-            state = "ON" if flags[item] else "OFF"
-            self.text.draw(26, cx, cy + 42 - i * 52,
-                           "%s%s : %s" % (marker, labels[item], state),
+            if item == "boss_phase":
+                value = DEV_BOSS_PHASE_LABELS[
+                    DEV_BOSS_PHASES[self.dev_boss_phase_index]]
+            else:
+                value = "ON" if flags[item] else "OFF"
+            self.text.draw(26, cx, cy + 50 - i * 44,
+                           "%s%s : %s" % (marker, labels[item], value),
                            color, "center")
 
+        boss_phase_selected = DEV_ITEMS[self.dev_index] == "boss_phase"
+        arrows_enabled = boss_phase_selected or self.dev_free_stage
         for rect, label in zip(self.dev_stage_button_rects(), ("◀", "▶")):
             left, bottom, width, height = rect
-            enabled = self.dev_free_stage
-            fill = (55, 95, 150, 230) if enabled else (35, 40, 55, 170)
-            text_color = ((220, 235, 255) if enabled else (100, 110, 130))
+            fill = ((55, 95, 150, 230) if arrows_enabled
+                    else (35, 40, 55, 170))
+            text_color = ((220, 235, 255) if arrows_enabled
+                          else (100, 110, 130))
             pico2d.draw_rectangle(left, bottom, left + width, bottom + height,
                                   *fill, filled=True)
             pico2d.draw_rectangle(left, bottom, left + width, bottom + height,
                                   120, 180, 230, 190)
-            self.text.draw(22, left + width // 2, bottom + 8, label,
+            self.text.draw(22, left + width // 2, bottom + 6, label,
                            text_color, "center", shadow=None)
-        self.text.draw(16, cx, cy - 142,
-                       "↑/↓ 선택   ENTER/클릭 토글   ←/→ 또는 버튼 스테이지 이동   F11 닫기",
-                       (130, 150, 190), "center", shadow=None)
+        arrow_hint = ("←/→ 페이즈 선택 · ENTER 이동 · F11 닫기"
+                      if boss_phase_selected
+                      else "←/→ 스테이지 이동 · ENTER 실행 · F11 닫기")
+        self.text.draw(16, cx, cy - 124, arrow_hint,
+                       (150, 175, 215), "center", shadow=None)
 
     def _draw_skill_unlock(self):
         """대쉬 스킬 해금 안내 팝업. 스페이스바로 닫는다."""
@@ -2457,6 +2506,11 @@ def main():
                         game.dev_index = (game.dev_index + step) % len(DEV_ITEMS)
                     elif ev.key in (sdl2.SDLK_RETURN, sdl2.SDLK_SPACE):
                         game.toggle_dev_option()
+                    elif (DEV_ITEMS[game.dev_index] == "boss_phase"
+                          and game.boss_pattern is not None
+                          and ev.key in (sdl2.SDLK_LEFT, sdl2.SDLK_RIGHT)):
+                        step = -1 if ev.key == sdl2.SDLK_LEFT else 1
+                        game.cycle_dev_boss_phase(step)
                     elif (game.dev_free_stage
                           and ev.key in (sdl2.SDLK_LEFT, sdl2.SDLK_RIGHT)):
                         step = -1 if ev.key == sdl2.SDLK_LEFT else 1
