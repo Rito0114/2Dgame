@@ -86,8 +86,8 @@ PHASE2_DOWN_TIME = 6.0  # 쓰러져 있는 동안 무적이 풀리는 시간
 
 # HP 34 미만 QTE: 상자 1층 이동 → 세 높이 경고 → 키 입력 → 점프 회피 → 전면 레이저
 QTE_HP_THRESHOLD = 34
-QTE_RUN_SPEED = 620.0  # 상자까지 달려가는 속도
-QTE_PLACE_TIMEOUT = 3.0  # 배치 연출 전체 제한 시간
+QTE_RUN_SPEED = 400.0  # 상자까지 달려가는 속도 (천천히 뛰어가도록)
+QTE_PLACE_TIMEOUT = 4.0  # 배치 연출 전체 제한 시간 (천천히 달려도 잘 도착하도록)
 QTE_WARN_TIME = 2.0  # 세 높이 경고 표시 시간
 QTE_INPUT_TIME = 3.0  # Q/W/E/R 순서 입력 제한 시간
 QTE_LASER_TIME = 1.5  # QTE 레이저 발사 유지 시간
@@ -937,18 +937,20 @@ class BossPattern:
         tx, ty = self._qte_box_surface()
 
         if self.qte_place_phase == "run":
-            # 지면을 달려가며 상자 아래까지 이동한다.
-            dx = tx - girl.x
-            step = QTE_RUN_SPEED * dt
-            girl.x += max(-step, min(step, dx))
-            girl.vx = QTE_RUN_SPEED if dx > 0.0 else -QTE_RUN_SPEED
-            girl.facing = 1 if dx >= 0.0 else -1
+            # 지면을 달려 상자 아래까지 이동한다. Girl.update()가 먼저 한 번
+            # 움직이므로 경과 시간으로 위치를 직접 정해 속도를 정확히 맞춘다.
+            fx = self.qte_place_from[0] if self.qte_place_from else girl.x
+            run_time = abs(tx - fx) / QTE_RUN_SPEED
+            progress = min(1.0, self.time / run_time) if run_time > 0.0 else 1.0
+            girl.x = fx + (tx - fx) * progress
+            girl.vx = QTE_RUN_SPEED if tx >= fx else -QTE_RUN_SPEED
+            girl.facing = 1 if tx >= fx else -1
             girl.y = self.ground_y
             girl.prev_y = girl.y
             girl.vy = 0.0
             girl.on_ground = True
             girl.floor = None
-            if abs(tx - girl.x) <= 12.0 or self.time > QTE_PLACE_TIMEOUT * 0.6:
+            if progress >= 1.0 or self.time > QTE_PLACE_TIMEOUT * 0.6:
                 # 상자 앞에서 멈춰 서서 점프한다.
                 girl.x = tx
                 girl.vx = 0.0
