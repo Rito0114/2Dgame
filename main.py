@@ -103,6 +103,17 @@ FONT_PATH = os.path.join(
     os.path.dirname(pico2d.__file__), "data", "ConsolaMalgun.ttf"
 )
 
+_QTE_KEY_IMAGES = {}
+
+
+def qte_key_image(key):
+    """QTE 키 아이콘(sprites/UI/key_*.png)을 한 번만 읽어 캐시한다."""
+    if key not in _QTE_KEY_IMAGES:
+        path = os.path.join(BASE_DIR, "sprites", "UI",
+                            "key_%s.png" % key.lower())
+        _QTE_KEY_IMAGES[key] = pico2d.load_image(path)
+    return _QTE_KEY_IMAGES[key]
+
 
 # ---------------------------------------------------------------------------
 # 작은 도우미들
@@ -2287,18 +2298,24 @@ class Game:
         self._draw_qte_text()
 
     def _draw_qte_text(self):
-        """QTE 입력 중 캐릭터 위에 뜨는 Q/W/E/R 세 글자와 남은 시간을 그린다."""
+        """QTE 입력 중 캐릭터 위에 뜨는 키 아이콘과 남은 시간을 그린다."""
         p = self.boss_pattern
         if p is None or p.state != "qte_input":
             return
         cx = WIDTH * 0.5
         y = HEIGHT * 0.78  # 확대된 화면에서 캐릭터 머리 위쪽
         spacing = 96
+        key_size = 88
         for i, key in enumerate(p.qte_keys):
             x = cx + (i - 1) * spacing
-            color = ((120, 255, 150) if i < p.qte_typed
-                     else (255, 240, 180))
-            self.text.draw(68, x, y, key, color, "center")
+            typed = i < p.qte_typed
+            art().blit(qte_key_image(key), x, y, key_size, key_size,
+                       alpha=255 if typed else 150)
+            if typed:
+                # 입력한 키는 초록 줄로 표시한다.
+                pico2d.draw_rectangle(int(x - 34), int(y - key_size * 0.5 - 10),
+                                      int(x + 34), int(y - key_size * 0.5 - 5),
+                                      120, 255, 150, 240, filled=True)
         left, right = cx - 150, cx + 150
         remain = clamp(1.0 - p.time / QTE_INPUT_TIME, 0.0, 1.0)
         pico2d.draw_rectangle(left, y - 76, right, y - 68,
