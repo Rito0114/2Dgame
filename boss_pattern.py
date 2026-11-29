@@ -401,9 +401,11 @@ class BossPattern:
                    min(camera + 1280 - BOMB_MARGIN, x))
 
     def _throw_origin(self):
-        """수류탄이 손을 떠나는 위치."""
-        sx, sy = self._muzzle()
-        return (sx, sy + 40.0)
+        """수류탄이 손을 떠나는 위치. 보스가 떠 있으면 그 높이를 따라간다."""
+        boss = self.boss
+        return (boss.x + boss.facing * MUZZLE_DX,
+                boss.y + boss.float_offset
+                + boss.height * MUZZLE_DY_RATIO + 40.0)
 
     def _throw(self, count):
         girl = self.game.girl
@@ -795,6 +797,9 @@ class BossPattern:
         boss.hit_cooldown = 0.0
         boss.rise_time = 0.0
         boss.float_offset = 0.0
+        # 최종 결전은 맵 중앙에서 벌어지므로 행동 경계도 전체로 넓힌다.
+        boss.left = 0.0
+        boss.right = float(self.game.world.world_w)
         boss.x = self.final_from_x
         boss.walking = False
         boss.phase_state = 3
@@ -1364,11 +1369,12 @@ class BossPattern:
         right = self.game.camera + SCREEN_WIDTH - SCREEN_MARGIN
         girl.x = max(left, min(right, girl.x))
 
-    def _spawn_energy(self, angle, speed, phase=0.0):
+    def _spawn_energy(self, angle, speed, phase=0.0, origin=None):
         boss = self.boss
-        sy = boss.y + boss.float_offset + 100.0
+        sx, sy = origin if origin is not None else (
+            boss.x, boss.y + boss.float_offset + 100.0)
         self.energy_balls.append(EnergyBall(
-            boss.x + math.cos(angle) * 24.0,
+            sx + math.cos(angle) * 24.0,
             sy + math.sin(angle) * 24.0,
             math.cos(angle) * speed,
             math.sin(angle) * speed,
@@ -1719,14 +1725,14 @@ class BossPattern:
         boss = self.boss
         girl = self.game.girl
         sx = boss.x
-        sy = boss.y + boss.float_offset + 100.0
+        sy = boss.y + boss.float_offset + boss.height * 0.5
         tx = girl.focus_x()
         ty = girl.y + girl.HITBOX_H * 0.5
         base = math.atan2(ty - sy, tx - sx)
         for i in range(FINAL_ENERGY_COUNT):
             offset = (i - (FINAL_ENERGY_COUNT - 1) * 0.5) * FINAL_ENERGY_SPREAD
             self._spawn_energy(base + offset, FINAL_ENERGY_SPEED,
-                               phase=0.08 * i)
+                               phase=0.08 * i, origin=(sx, sy))
 
     def _update_final_gimmicks(self, dt):
         """최종 결전 내내 미사일/수류탄/조준 에너지 볼을 주기적으로 생성한다."""
