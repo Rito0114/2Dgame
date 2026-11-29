@@ -779,6 +779,8 @@ class BossPattern:
         self.phase3_gimmick_revive_delay = 0.0
         self.final_story_pending = False
         self.final_story_shown = True
+        # 최종 결전으로 넘어가면 캐릭터 체력을 전부 회복한다.
+        self.game.girl.hp = self.game.girl.MAX_HP
         self.energy_balls = []
         self.lasers = []
         self.game.bullets.clear()
@@ -1328,6 +1330,8 @@ class BossPattern:
         self.lasers = []
         self.deadshot = None
         self.rock = None
+        # 3페이즈로 넘어가면 캐릭터 체력을 전부 회복한다.
+        self.game.girl.hp = self.game.girl.MAX_HP
         self._reset_phase3_barrage()
         self.phase3_from_x = boss.x
         self.game.boss_phase_checkpoint = "phase3"
@@ -1810,6 +1814,8 @@ class BossPattern:
     # ------------------------------------------------------------------
     def _begin_qte(self):
         """보스를 띄우고 캐릭터를 상자 1층으로 옮긴 뒤 QTE를 시작한다."""
+        # 2페이즈에서 3페이즈로 넘어가는 QTE도 체력을 전부 회복한 뒤 시작한다.
+        self.game.girl.hp = self.game.girl.MAX_HP
         self.qte_done = True
         self.final_story_pending = False
         self.final_story_shown = False
