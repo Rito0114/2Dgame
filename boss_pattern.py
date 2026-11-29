@@ -99,16 +99,18 @@ QTE_SAFE_MARGIN = 70.0  # 가장 높은 레이저 위에 유지할 여유 높이
 QTE_JUMP_MARGIN = 90.0  # 안전 높이보다 더 올라가는 점프 여유 높이
 # QTE 성공 시 캐릭터가 화면 위로 완전히 사라질 높이 (발밑 기준)
 QTE_OFFSCREEN_Y = SCREEN_HEIGHT + 60.0
-QTE_STATES = ("qte_place", "qte_warn", "qte_input",
-              "qte_jump", "qte_fire", "qte_land")
+QTE_STATES = ("qte_stand", "qte_float", "qte_place", "qte_warn",
+              "qte_input", "qte_jump", "qte_fire", "qte_land")
 
 # ---------------------------------------------------------------------------
-# 3페이즈 탄막: 최종 대사 후 보스가 중앙으로 올라가 에너지 볼을 쏜다.
+# 3페이즈 탄막: 최종 대사 후 중앙으로 올라가고, 40초 탄막 → 6초 쓰러짐 → 재기 반복.
 # ---------------------------------------------------------------------------
 PHASE3_FLOAT_HEIGHT = 240.0  # 탄막 중 부유 높이
-PHASE3_RISE_TIME = 1.6  # 떠오르면서 맵 중앙으로 이동하는 시간
+PHASE3_RISE_TIME = RISING_TIME  # 먼저 제자리에서 공중으로 떠오르는 시간
+PHASE3_MOVE_TIME = 1.0  # 떠오른 뒤 맵 중앙까지 가로로 이동하는 시간
 PHASE3_BARRAGE_TIME = 40.0  # 탄막 지속 시간
 PHASE3_COLLAPSE_TIME = 1.4  # 탄막 종료 후 바닥으로 내려오는 시간
+PHASE3_DOWN_TIME = 6.0  # 쓰러진 뒤 다시 일어나기까지의 시간
 PHASE3_CENTER_X = 800.0  # 스테이지 3 맵 중앙 (world_w 1600 / 2)
 
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
@@ -144,8 +146,9 @@ ENERGY_ORBIT_FAR_COUNT = 3
 ENERGY_ORBIT_FAR_RX = 600.0  # 화면 x 40~1240 에 해당
 ENERGY_ORBIT_FAR_RY = 600.0  # RX와 같아서 완전한 원 (좌우 끝에서 화면 위아래로 나감)
 ENERGY_ORBIT_FAR_SPEED = -0.55  # 가까운 궤도와 반대 방향으로 천천히
-PHASE3_STATES = ("phase3_start", "phase3_barrage",
-                 "phase3_collapse", "phase3_down")
+PHASE3_STATES = ("phase3_rise", "phase3_move", "phase3_barrage",
+                 "phase3_collapse", "phase3_down",
+                 "phase3_revive_stand", "phase3_revive_float")
 
 LASER_WARN_TIME = 2.0  # 미리 경고를 띄우는 시간
 LASER_ACTIVE_TIME = 1.0  # 레이저 유지 시간
@@ -785,6 +788,7 @@ class BossPattern:
         boss.facing = -1
         self._clear_attack()
         self.game.camera_follow = "girl"
+        self.game.girl.set_input_lock(False)
         self.game.girl.hp = self.game.girl.MAX_HP
 
         if state == "idle":
@@ -868,10 +872,8 @@ class BossPattern:
             self._enter("phase2_rise_again")
         elif state == "phase3_barrage":
             boss.hp = 33  # 3페이즈 시작 체력
+            # 개발자 이동도 같은 연출을 타도록 바로 탄막으로 가지 않는다.
             self._begin_phase3()
-            boss.x = PHASE3_CENTER_X
-            boss.float_offset = PHASE3_FLOAT_HEIGHT
-            self._enter("phase3_barrage")
 
     def _laser_heights(self):
         """캐릭터가 밟을 수 있는 세 높이: 지면, 상자 1층, 상자 2층."""
@@ -1081,10 +1083,7 @@ class BossPattern:
         self.lasers = []
         self.deadshot = None
         self.rock = None
-        self.energy_balls = []
-        self.energy_timers = {"spiral": 0.0, "ring": 0.0}
-        self.energy_angle = 0.0
-        self.orbit_spawned = False
+        self._reset_phase3_barrage()
         self.phase3_from_x = boss.x
         self.game.boss_phase_checkpoint = "phase3"
         self.gimmick_done = True
@@ -1109,7 +1108,9 @@ class BossPattern:
         # 무적 판정은 보스에게만 적용된다(hovering). 캐릭터는 에너지 볼을 피해야 한다.
         self.game.bullets.clear()
         self.game.camera_follow = "boss"
-        self._enter("phase3_start")
+        # 쓰러졌던 보스가 일어나 공중으로 올라가는 동안에는 조작을 막는다.
+        self.game.girl.set_input_lock(True)
+        self._enter("phase3_rise")
 
     def _clamp_girl_to_screen(self):
         """탄막 중 캐릭터가 보스가 비친 화면 밖으로 나가지 못하게 한다."""
@@ -1176,22 +1177,44 @@ class BossPattern:
                      and -160.0 <= ball.y <= SCREEN_HEIGHT + 160.0))
         ]
 
-    def _state_phase3_start(self, dt):
-        """떠오르면서 맵 중앙으로 이동한다."""
+    def _reset_phase3_barrage(self):
+        """다음 탄막 라운드를 위해 발사 상태를 처음으로 되돌린다."""
+        self.energy_balls = []
+        self.energy_timers = {"spiral": 0.0, "ring": 0.0}
+        self.energy_angle = 0.0
+        self.orbit_spawned = False
+
+    def _state_phase3_rise(self, dt):
+        """먼저 제자리에서 Rising 애니메이션으로 공중까지 떠오른다."""
         boss = self.boss
         self.game.camera_follow = "boss"
         self._clamp_girl_to_screen()
-        t = min(1.0, self.time / PHASE3_RISE_TIME)
+        t = min(1.0, boss.rise_time / PHASE3_RISE_TIME)
         eased = t * t * (3.0 - 2.0 * t)
-        boss.x = self.phase3_from_x + (PHASE3_CENTER_X - self.phase3_from_x) * eased
+        boss.x = self.phase3_from_x  # 상승하는 동안에는 가로로 움직이지 않는다.
         boss.float_offset = PHASE3_FLOAT_HEIGHT * eased
         boss.walking = False
         if t < 1.0:
             return
-        boss.x = PHASE3_CENTER_X
         boss.float_offset = PHASE3_FLOAT_HEIGHT
+        self._enter("phase3_move")
+
+    def _state_phase3_move(self, dt):
+        """떠오른 뒤 맵 중앙까지 가로로 이동한다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        t = min(1.0, self.time / PHASE3_MOVE_TIME)
+        eased = t * t * (3.0 - 2.0 * t)
+        boss.x = self.phase3_from_x + (PHASE3_CENTER_X - self.phase3_from_x) * eased
+        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        boss.walking = False
+        if t < 1.0:
+            return
+        boss.x = PHASE3_CENTER_X
         self._clear_attack()
         self.game.sfx.play("skill_sound.mp3", 0.7)
+        self.game.girl.set_input_lock(False)
         self._enter("phase3_barrage")
 
     def _state_phase3_barrage(self, dt):
@@ -1259,10 +1282,64 @@ class BossPattern:
         self._enter("phase3_down")
 
     def _state_phase3_down(self, dt):
-        """쓰러진 채로 유지한다. 플레이어가 공격해 마무리할 수 있다."""
+        """6초 동안 쓰러져 있다. 이 틈에 플레이어가 공격해 마무리할 수 있다."""
         self.game.camera_follow = "boss"
         self._clamp_girl_to_screen()
         self.boss.walking = False
+        if self.time >= PHASE3_DOWN_TIME:
+            self._begin_phase3_revive()
+
+    def _begin_phase3_revive(self):
+        """쓰러진 보스가 다시 일어나 탄막을 반복할 준비를 한다."""
+        boss = self.boss
+        boss.alive = True
+        boss.stunned = False
+        boss.stun_sheet = None
+        boss.hp_locked = False
+        boss.hovering = True
+        boss.anim_time = 0.0
+        boss.rise_time = 0.0
+        boss.hit_time = 0.0
+        boss.float_offset = 0.0
+        boss.x = PHASE3_CENTER_X
+        boss.walking = False
+        boss.phase_state = 3
+        self._clear_attack()
+        self.game.camera_follow = "boss"
+        self.game.girl.set_input_lock(True)
+        self._enter("phase3_revive_stand")
+
+    def _state_phase3_revive_stand(self, dt):
+        """먼저 제자리에서 Rising 모션으로 일어선다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        boss.x = PHASE3_CENTER_X
+        boss.float_offset = 0.0
+        boss.walking = False
+        if boss.rise_time < RISING_TIME:
+            return
+        boss.play_attack("skill1")
+        self._enter("phase3_revive_float")
+
+    def _state_phase3_revive_float(self, dt):
+        """일어난 뒤 Skill1로 다시 떠오르고 탄막을 반복한다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        boss.x = PHASE3_CENTER_X
+        t = min(1.0, self.time / SKILL1_DURATION)
+        eased = t * t * (3.0 - 2.0 * t)
+        boss.float_offset = PHASE3_FLOAT_HEIGHT * eased
+        boss.walking = False
+        if t < 1.0:
+            return
+        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        self._clear_attack()
+        self._reset_phase3_barrage()
+        self.game.sfx.play("skill_sound.mp3", 0.7)
+        self.game.girl.set_input_lock(False)
+        self._enter("phase3_barrage")
 
     # ------------------------------------------------------------------
     # HP 34 미만 QTE (상자 1층 이동 → 경고 → 순서 입력 → 점프 → 전면 레이저)
@@ -1295,14 +1372,43 @@ class BossPattern:
         boss.stunned = False
         boss.stun_sheet = None
         boss.hovering = True  # 떠 있는 동안 무적
-        boss.float_offset = PHASE2_FLOAT_HEIGHT
+        # 먼저 Rising 으로 일어서고, 그 다음 Skill1 으로 떠오른다.
+        boss.float_offset = 0.0
+        boss.rise_time = 0.0
+        boss.hit_time = 0.0  # 피격 모션보다 일어나는 모션을 먼저 보여준다.
         boss.facing = -1
         boss.walking = False
         self.game.camera_follow = "boss"
         self._clear_attack()
-        boss.play_attack("skill1")
         self.game.shake = max(self.game.shake, 10.0)
         self.game.sfx.play("skill_sound.mp3", 0.7)
+        # 보스가 일어나고 떠오르는 동안에는 플레이어 조작을 막는다.
+        self.game.girl.set_input_lock(True)
+        self._enter("qte_stand")
+
+    def _state_qte_stand(self, dt):
+        """HP 33 도달: 제자리에서 Rising 애니메이션으로 먼저 일어선다."""
+        self.game.camera_follow = "boss"
+        boss = self.boss
+        boss.walking = False
+        boss.float_offset = 0.0  # 일어나는 동안에는 떠오르지 않는다.
+        if boss.rise_time < RISING_TIME:
+            return
+        boss.play_attack("skill1")
+        self._enter("qte_float")
+
+    def _state_qte_float(self, dt):
+        """일어선 뒤 Skill1 모션으로 공중까지 떠오른다."""
+        self.game.camera_follow = "boss"
+        boss = self.boss
+        boss.walking = False
+        t = min(1.0, self.time / SKILL1_DURATION)
+        eased = t * t * (3.0 - 2.0 * t)
+        boss.float_offset = PHASE2_FLOAT_HEIGHT * eased
+        if t < 1.0:
+            return
+        boss.float_offset = PHASE2_FLOAT_HEIGHT
+        self._clear_attack()
         self._enter("qte_place")
 
     def _qte_box_surface(self):
@@ -1348,6 +1454,8 @@ class BossPattern:
         girl.x = tx
         if girl.on_ground and abs(girl.y - ty) <= 1.0:
             girl.facing = 1  # 오른쪽
+            # 강제 이동이 끝나면 조작을 돌려준다.
+            girl.set_input_lock(False)
             self._enter("qte_warn")
         elif self.time > QTE_PLACE_TIMEOUT:
             # 혹시 착지하지 못하면 안전하게 상자 위로 내려놓는다.
@@ -1358,6 +1466,7 @@ class BossPattern:
             girl.on_ground = True
             girl.floor = None
             girl.facing = 1
+            girl.set_input_lock(False)
             self._enter("qte_warn")
 
     def qte_key(self, key):
@@ -1486,8 +1595,8 @@ class BossPattern:
     def draw_lasers(self, camera_x, shake_x):
         """레이저는 항상 보스보다 아래 레이어에 그린다."""
         global _laser_sheet
-        # 캐릭터가 상자까지 뛰어가는 배치 연출 중에는 경고를 보여주지 않는다.
-        if self.state == "qte_place":
+        # 일어나기/상승/배치 연출 중에는 경고를 보여주지 않는다.
+        if self.state in ("qte_stand", "qte_float", "qte_place"):
             return
         for laser in self.lasers:
             # 경고와 레이저 그림 모두 같은 시각적 높이에 둔다.

@@ -174,11 +174,28 @@ class Girl:
         self.drop_through = None  # 통과 중인 단방향 발판
         self.limit_left = -1e9
         self.limit_right = 1e9
+        # 연출 중에는 플레이어 입력을 막는다. 위치/속도를 직접 바꾸는
+        # 기믹(강제 이동)은 그대로 적용되도록 물리 자체는 유지한다.
+        self.input_locked = False
 
     # ------------------------------------------------------------------
     # 입력
     # ------------------------------------------------------------------
+    def set_input_lock(self, locked):
+        """입력을 막고, 막는 순간의 조작 상태를 정리한다."""
+        if locked and not self.input_locked:
+            self.keys.clear()
+            self.jump_held = False
+            self.jump_buffer = 0.0
+            self.drop_request = False
+            self.vx = 0.0
+            self.attack_timer = 0.0
+            self.dash_timer = 0.0
+        self.input_locked = bool(locked)
+
     def handle_event(self, event):
+        if self.input_locked:
+            return False
         if event.type == sdl2.SDL_KEYDOWN:
             key = event.key
             if key in LEFT_KEYS:
@@ -214,6 +231,8 @@ class Girl:
         self.drop_request = False
 
     def request_attack(self):
+        if self.input_locked:
+            return
         if self.state in ("retire", "hit") or self.hit_stun > 0:
             return
         if self.attack_timer > 0:
@@ -224,6 +243,8 @@ class Girl:
 
     def request_dash(self):
         """대쉬를 시작하면 True 를 돌려준다."""
+        if self.input_locked:
+            return False
         if not self.dash_unlocked:
             return False
         if self.state in ("retire", "hit") or self.hit_stun > 0:
@@ -239,7 +260,7 @@ class Girl:
         return True
 
     def request_jump(self):
-        if self.state == "retire":
+        if self.input_locked or self.state == "retire":
             return
         self.jump_buffer = self.JUMP_BUFFER
 
@@ -405,11 +426,14 @@ class Girl:
                 attacking = False
 
         # --- 좌우 이동 -------------------------------------------------
+        # 입력 잠금 중에는 방향키를 무시한다. vx 자체는 유지해서 기믹이
+        # 직접 정한 속도(강제 이동)는 그대로 반영되게 한다.
         direction = 0
-        if "left" in self.keys and "right" not in self.keys:
-            direction = -1
-        elif "right" in self.keys and "left" not in self.keys:
-            direction = 1
+        if not self.input_locked:
+            if "left" in self.keys and "right" not in self.keys:
+                direction = -1
+            elif "right" in self.keys and "left" not in self.keys:
+                direction = 1
 
         if self.dash_timer > 0.0:
             self.vx = self.facing * self.DASH_SPEED
@@ -424,7 +448,7 @@ class Girl:
             self.vx = self._approach(self.vx, target, accel * dt)
 
         # --- 아래 점프 -------------------------------------------------
-        if self.drop_request:
+        if self.drop_request and not self.input_locked:
             self.drop_request = False
             if (self.on_ground and self.hit_stun <= 0.0
                     and self.floor is not None and self.floor.one_way):
@@ -441,7 +465,8 @@ class Girl:
         else:
             self.coyote = max(0.0, self.coyote - dt)
 
-        if self.hit_stun <= 0.0 and self.jump_buffer > 0.0 and self.coyote > 0.0:
+        if (not self.input_locked and self.hit_stun <= 0.0
+                and self.jump_buffer > 0.0 and self.coyote > 0.0):
             self.vy = self.JUMP_V
             self.on_ground = False
             self.coyote = 0.0

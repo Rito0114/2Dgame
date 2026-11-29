@@ -1650,10 +1650,12 @@ class Game:
         self.camera += (target - self.camera) * min(1.0, dt * 7.0)
 
         # QTE 중에는 캐릭터 쪽으로 부드럽게 화면을 확대한다.
-        # 상자 1층으로 옮기는 연출(qte_place)이 끝난 뒤부터 확대한다.
+        # 보스 일어서기/상승과 상자 1층 배치가 끝난 뒤부터 확대한다.
         qte_active = (self.boss_pattern is not None
                       and self.boss_pattern.state.startswith("qte_")
-                      and self.boss_pattern.state != "qte_place")
+                      and self.boss_pattern.state not in ("qte_stand",
+                                                          "qte_float",
+                                                          "qte_place"))
         target_zoom = QTE_ZOOM if qte_active else 1.0
         self.qte_zoom += (target_zoom - self.qte_zoom) * min(1.0, dt * 5.0)
         if abs(self.qte_zoom - target_zoom) < 0.001:
