@@ -78,6 +78,7 @@ class Boss:
         self.last_attack = -1  # 같은 공격에 여러 번 맞지 않도록
         self.phase_state = 1  # 체력과 별개로 진행되는 명시적 페이즈(기믹 후 2)
         self.hp_locked = False  # 기믹 중에는 체력이 줄지 않는다
+        self.finishable = False  # 미사일 기믹 후 한 대로 쓰러질 수 있는 상태
         self.stunned = False  # 딜타임/낙석 기절 상태
         self.stun_sheet = None  # 기절 중 재생할 시트 이름
         self.current_attack = None  # 패턴이 직접 지정한 공격 시트 이름
@@ -158,9 +159,13 @@ class Boss:
                 or self.hit_cooldown > 0.0):
             return False
         self.hit_cooldown = 0.4
-        # 현재 페이즈의 하한 아래로는 체력이 떨어지지 않는다.
-        floor = PHASE_FLOORS[max(0, min(2, self.phase_state - 1))]
-        self.hp = max(floor, self.hp - damage)
+        # 미사일 기믹이 끝난 뒤 쓰러진 보스는 한 대로 체력이 0이 된다.
+        if self.finishable and self.phase_state == 3 and self.hp <= 1:
+            self.hp = 0
+        else:
+            # 현재 페이즈의 하한 아래로는 체력이 떨어지지 않는다.
+            floor = PHASE_FLOORS[max(0, min(2, self.phase_state - 1))]
+            self.hp = max(floor, self.hp - damage)
         self.flash = FLASH_TIME
         self.hit_time = HIT_TIME
         if self.hp == 0:

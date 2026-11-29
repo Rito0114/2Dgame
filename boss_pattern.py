@@ -798,6 +798,7 @@ class BossPattern:
         boss.alive = True
         boss.death_time = 0.0
         boss.hp_locked = False
+        boss.finishable = False
         boss.stunned = False
         boss.stun_sheet = None
         boss.hovering = False
@@ -1123,6 +1124,7 @@ class BossPattern:
         boss.stunned = False
         boss.stun_sheet = None
         boss.hp_locked = False
+        boss.finishable = False
         boss.hovering = True  # 부유 중에는 무적
         boss.walking = False
         boss.phase_state = 3
@@ -1311,6 +1313,8 @@ class BossPattern:
         self._clear_attack()
         self.boss.walking = False
         self.energy_balls = []
+        # 대사 후 미사일 탄막이 끝났으면, 이 쓰러짐에서 한 대로 마무리된다.
+        self.boss.finishable = self.phase3_gimmick_started
         self._enter("phase3_collapse")
 
     def _state_phase3_collapse(self, dt):
@@ -1353,6 +1357,7 @@ class BossPattern:
         boss.stunned = False
         boss.stun_sheet = None
         boss.hp_locked = False
+        boss.finishable = False
         boss.hovering = True
         boss.anim_time = 0.0
         boss.rise_time = 0.0

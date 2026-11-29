@@ -1029,6 +1029,7 @@ class Game:
         self.state = "title"
         self.boss_pattern = None
         self.boss_phase_checkpoint = "phase1"  # 사망 후 재시작할 보스 페이즈
+        self.phase3_last_story_started = False  # 최종 대사 중복 재생 방지
         self.pending_skill_unlock = False
         self.skill_popup_time = 0.0
         self.intro_mode = "title"
@@ -1122,6 +1123,7 @@ class Game:
                 self.pending_skill_unlock = False
         self.play_time = 0.0
         self.boss_phase_checkpoint = "phase1"
+        self.phase3_last_story_started = False
         self.camera = 0.0
         self.camera_follow = "girl"
         self.intro_time = 0.0
@@ -1231,6 +1233,10 @@ class Game:
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
             return
+        if self.state == "cutscene" and self.story.key == "3_last":
+            # 최종 대사를 건너뛰어도 보스 쓰러뜨림은 확정이므로 스테이지 클리어.
+            self._clear_stage()
+            return
         if self.story.key in ("3_phase2", "3_final", "3_gimmick") \
                 and self.boss_pattern is not None:
             if self.story.key == "3_gimmick":
@@ -1331,9 +1337,22 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
+    def begin_last_story(self):
+        """미사일 기믹 후 쓰러진 보스를 마무리하면 최종 대사를 재생한다."""
+        if self.state != "play":
+            return
+        self.phase3_last_story_started = True
+        first = self.story.reset("3_last")
+        self.state = "cutscene"
+        self._apply_story_effect(first)
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
+
     def _finish_story(self):
         """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key in (3, "3_phase2", "3_final", "3_gimmick"):
+        if self.story.key == "3_last":
+            self._clear_stage()
+        elif self.story.key in (3, "3_phase2", "3_final", "3_gimmick"):
             self.finish_cutscene()
         else:
             self.begin_stage_intro()
@@ -1825,9 +1844,25 @@ class Game:
                 self._boss_defeated()
 
     def _boss_defeated(self):
-        """보스를 쓰러뜨리면 3스테이지는 즉시 클리어된다."""
+        """보스 쓰러뜨림: 미사일 기믹 후 마무리면 최종 대사, 아니면 즉시 클리어."""
         if self.state != "play":
             return
+        boss = self.world.boss
+        if (boss is not None and getattr(boss, "finishable", False)
+                and not self.phase3_last_story_started):
+            self.shake = 12.0
+            self.sfx.play("bear_deathsound.mp3")
+            self.burst(boss.x, boss.y + 140,
+                       (255, 200, 120), 50, 440, 1.0, 6, gravity=120)
+            self.begin_last_story()
+            return
+        self._clear_stage()
+
+    def _clear_stage(self):
+        """스테이지 클리어 화면으로 전환한다."""
+        if self.state not in ("play", "cutscene"):
+            return
+        self.story.finished = True
         self.state = "clear"
         self.clear_bonus = int(max(0, self.world.spec.time_bonus - self.play_time * 25))
         self.score += self.clear_bonus + 500
@@ -1837,6 +1872,8 @@ class Game:
         self.sfx.play("bear_deathsound.mp3")
         self.burst(self.world.boss.x, self.world.boss.y + 140,
                    (255, 200, 120), 50, 440, 1.0, 6, gravity=120)
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
 
     def _check_coins(self):
         for coin in self.world.coins:
