@@ -19,7 +19,7 @@ import random
 
 import pico2d
 
-from boss import RISING_TIME
+from boss import FINAL_PHASE, RISING_TIME
 from boss_sprites import BOSS_SPRITES
 from bomb import Bomb, ELLIPSE_W
 from cat import Bullet
@@ -66,6 +66,8 @@ ROCK_STUN_TIME = 5.0
 PHASE2_STORY_DELAY = 1.0  # 낙석으로 쓰러진 뒤 대사가 나오기까지의 시간
 HP60_STORY_HP = 60  # 최종 결전에서 대사가 발동되는 체력
 HP60_STORY_DELAY = 1.0  # HP 60 도달 후 대사까지 기다리는 시간
+HP30_STORY_HP = 30  # 최종 결전에서 마지막 발악 대사가 발동되는 체력
+HP30_STORY_DELAY = 0.0  # HP 30 도달 직후 대사를 시작한다
 PHASE2_FINAL_STORY_DELAY = 1.0  # 최종 기믹 후 쓰러진 뒤 대사까지의 시간
 PHASE2_FLOAT_HEIGHT = 190.0  # Skill1 로 떠오를 높이
 PHASE2_ANIM_TIME = RISING_TIME  # 일어나는 애니메이션이 끝날 때까지 유지
@@ -133,6 +135,11 @@ FINAL_ENERGY_INTERVAL = 3.0  # 최종 결전 조준 에너지 볼 간격
 FINAL_ENERGY_COUNT = 3  # 한 번에 발사하는 조준 에너지 볼 수
 FINAL_ENERGY_SPREAD = math.radians(9.0)  # 조준 에너지 볼 부채꼴 간격
 FINAL_ENERGY_SPEED = 260.0  # 조준 에너지 볼 속도
+FINAL_VERTICAL_LASER_INTERVAL = 5.0  # HP 30 이후 수직 레이저 발사 간격
+FINAL_VERTICAL_LASER_WARN_TIME = 2.0  # 수직 레이저 경고 시간
+FINAL_VERTICAL_LASER_ACTIVE_TIME = 0.8  # 수직 레이저 발사 유지 시간
+FINAL_VERTICAL_LASER_LOCK_BEFORE = 1.0  # 발사 1초 전부터 조준 고정
+FINAL_VERTICAL_LASER_HIT_RADIUS = 34.0  # 수직 레이저 피격 반경
 FINAL_STATES = ("final_rise", "final_move", "final_lasers")
 
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
@@ -314,6 +321,11 @@ class BossPattern:
         self.final_missile_timer = FINAL_MISSILE_INTERVAL  # 최종 결전 미사일 타이머
         self.final_grenade_timer = FINAL_GRENADE_INTERVAL  # 최종 결전 수류탄 타이머
         self.final_energy_timer = FINAL_ENERGY_INTERVAL  # 최종 결전 에너지 볼 타이머
+        self.final_hp30_story_shown = False  # 최종 결전 HP 30 대사 재생 여부
+        self.final_hp30_story_pending = False  # HP 30 도달 후 대사 대기 중인지
+        self.final_hp30_story_delay = 0.0  # HP 30 대사까지 남은 시간
+        self.final_vertical_lasers = False  # HP 30 이후 수직 추적 레이저 사용 여부
+        self.final_vertical_laser_timer = FINAL_VERTICAL_LASER_INTERVAL
         self.final_story_pending = False  # 최종 기믹 QTE 성공 후 쓰러졌는지
         self.final_story_shown = False  # 최종 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
@@ -548,6 +560,34 @@ class BossPattern:
             notify()
         return self.game.state != "play"
 
+    def schedule_final_hp30_story(self):
+        """최종 결전 HP 30 도달을 기록한다. 대사는 즉시 시작한다."""
+        if (self.state not in FINAL_STATES or self.final_hp30_story_shown
+                or self.final_hp30_story_pending
+                or self.boss.hp > HP30_STORY_HP):
+            return
+        self.final_hp30_story_pending = True
+        self.final_hp30_story_delay = HP30_STORY_DELAY
+
+    def update_final_hp30_story_delay(self, dt):
+        """HP 30 대사를 시작하면 True. 이후 수직 추적 레이저가 활성화된다."""
+        if (not self.final_hp30_story_pending or self.final_hp30_story_shown
+                or self.state not in FINAL_STATES
+                or self.game.state != "play"):
+            return False
+        self.final_hp30_story_delay = max(
+            0.0, self.final_hp30_story_delay - dt)
+        if self.final_hp30_story_delay > 0.0:
+            return False
+        self.final_hp30_story_pending = False
+        self.final_hp30_story_shown = True
+        # 대사가 끝난 뒤부터 5초 간격으로 수직 레이저를 쏜다.
+        self.final_vertical_lasers = True
+        notify = getattr(self.game, "begin_hp30_story", None)
+        if notify is not None:
+            notify()
+        return self.game.state != "play"
+
     # ------------------------------------------------------------------
     # 상태 업데이트
     # ------------------------------------------------------------------
@@ -569,6 +609,9 @@ class BossPattern:
 
         # 최종 결전 HP 60 대사는 1초 뒤에 시작한다.
         if self.update_final_hp60_story_delay(dt):
+            return
+        # HP 30 대사는 즉시 시작하고, 이후 수직 추적 레이저가 추가된다.
+        if self.update_final_hp30_story_delay(dt):
             return
 
         # 최종 결전 내내 미사일/수류탄/조준 에너지 볼을 계속 쏟아붓는다.
@@ -772,6 +815,11 @@ class BossPattern:
         self.final_missile_timer = FINAL_MISSILE_INTERVAL
         self.final_grenade_timer = FINAL_GRENADE_INTERVAL
         self.final_energy_timer = FINAL_ENERGY_INTERVAL
+        self.final_hp30_story_shown = False
+        self.final_hp30_story_pending = False
+        self.final_hp30_story_delay = 0.0
+        self.final_vertical_lasers = False
+        self.final_vertical_laser_timer = FINAL_VERTICAL_LASER_INTERVAL
         # 최종 결전은 일반 보스전의 기믹/QTE/HP1 대사를 이미 끝낸 상태다.
         self.gimmick_done = True
         self.qte_done = True
@@ -804,7 +852,8 @@ class BossPattern:
         boss.right = float(self.game.world.world_w)
         boss.x = self.final_from_x
         boss.walking = False
-        boss.phase_state = 3
+        boss.phase_state = FINAL_PHASE
+        self.game.boss_phase_checkpoint = "final"
         self._clear_attack()
         self.game.camera_follow = "boss"
         self.game.girl.set_input_lock(True)
@@ -934,6 +983,11 @@ class BossPattern:
         self.final_missile_timer = FINAL_MISSILE_INTERVAL
         self.final_grenade_timer = FINAL_GRENADE_INTERVAL
         self.final_energy_timer = FINAL_ENERGY_INTERVAL
+        self.final_hp30_story_shown = False
+        self.final_hp30_story_pending = False
+        self.final_hp30_story_delay = 0.0
+        self.final_vertical_lasers = False
+        self.final_vertical_laser_timer = FINAL_VERTICAL_LASER_INTERVAL
         self.qte_done = False
         self.phase3_gimmick_started = False
         self.phase3_gimmick_revive_delay = 0.0
@@ -999,18 +1053,21 @@ class BossPattern:
         if phase in ("hp33", "phase3_story", "phase3", "phase3_hp1",
                      "missile", "last_story"):
             self.final_hp60_story_shown = True  # 결전 전이므로 대사 대상이 아니다.
+            self.final_hp30_story_shown = True
 
         if phase == "hp33":
             # HP 33 = 2→3페이즈 경계이자 최종 QTE 발동 지점.
             # 아래 phase2_skill2 설정을 그대로 통과하면 다음 프레임에 QTE가 시작된다.
             boss.hp = 33
             self.final_hp60_story_shown = True
+            self.final_hp30_story_shown = True
             self.qte_done = False
         elif phase == "phase3_story":
             # QTE 성공 직후 쓰러진 상태. 1초 뒤 '3_final' 대사가 재생되고,
             # 대사가 끝나면 3페이즈 탄막으로 진입한다.
             boss.hp = 33
             self.final_hp60_story_shown = True
+            self.final_hp30_story_shown = True
             self.qte_done = True
             self.final_story_pending = True
             self.final_story_shown = False
@@ -1202,10 +1259,18 @@ class BossPattern:
             # 최종 결전 레이저는 발사 1초 전까지 캐릭터를 실시간으로 추적하고,
             # 그 뒤에는 상단 시작점과 도착점을 모두 고정한다.
             if laser.get("tracking"):
+                lock_before = laser.get("lock_before",
+                                        FINAL_LASER_LOCK_BEFORE)
                 if not laser.get("locked") \
-                        and laser["t"] < warn - FINAL_LASER_LOCK_BEFORE:
-                    laser["target"] = (
-                        girl.focus_x(), girl.y + girl.HITBOX_H * 0.5)
+                        and laser["t"] < warn - lock_before:
+                    x = girl.focus_x()
+                    if laser.get("vertical"):
+                        # 수직 레이저는 시작점과 끝점의 x를 함께 추적한다.
+                        laser["origin"] = (x, float(SCREEN_HEIGHT))
+                        laser["target"] = (x, 0.0)
+                    else:
+                        laser["target"] = (
+                            x, girl.y + girl.HITBOX_H * 0.5)
                     laser["y"] = girl.y
                 else:
                     laser["locked"] = True
@@ -1219,8 +1284,9 @@ class BossPattern:
                 if self.boss.hp <= 0 and self.state in FINAL_STATES:
                     self._finish_final_duel()
                     return
-                # 최종 결전 중 HP 60 도달: 1초 뒤에 대사를 시작하도록 예약한다.
+                # 최종 결전 중 HP 60/30 도달: 대사를 예약한다.
                 self.schedule_final_hp60_story()
+                self.schedule_final_hp30_story()
 
             end = warn + active
             if laser["t"] >= end:
@@ -1697,7 +1763,9 @@ class BossPattern:
             self.game.sfx.play("skill_sound.mp3", 0.4)
 
     def _tracked_laser_end(self, laser):
-        """시작점에서 목표 방향으로 화면 가로 길이만큼 떨어진 끝점을 돌려준다."""
+        """시작점에서 목표 방향으로 화면 길이만큼 떨어진 끝점을 돌려준다."""
+        if laser.get("vertical"):
+            return (laser["origin"][0], 0.0)
         ox, oy = laser["origin"]
         tx, ty = laser["target"]
         dx, dy = tx - ox, ty - oy
@@ -1738,9 +1806,30 @@ class BossPattern:
             self._spawn_energy(base + offset, FINAL_ENERGY_SPEED,
                                phase=0.08 * i, origin=(sx, sy))
 
+    def _spawn_vertical_laser(self):
+        """HP 30 이후 캐릭터 x를 추적하는 수직 레이저를 예고한다."""
+        girl = self.game.girl
+        x = girl.focus_x()
+        self.lasers.append({
+            "t": 0.0,
+            "y": girl.y,
+            "hit": False,
+            "warn": FINAL_VERTICAL_LASER_WARN_TIME,
+            "active": FINAL_VERTICAL_LASER_ACTIVE_TIME,
+            "tracking": True,
+            "vertical": True,
+            "self_damage": 0,  # 보스 HP를 깎지 않고 캐릭터만 위협한다.
+            "damage_done": True,
+            "origin": (x, float(SCREEN_HEIGHT)),
+            "target": (x, 0.0),
+            "lock_before": FINAL_VERTICAL_LASER_LOCK_BEFORE,
+            "locked": False,
+        })
+        self.game.sfx.play("skill_sound.mp3", 0.35)
+
     def _update_final_gimmicks(self, dt):
         """최종 결전 내내 미사일/수류탄/조준 에너지 볼을 주기적으로 생성한다."""
-        if self.state not in FINAL_STATES:
+        if self.state not in FINAL_STATES or self.game.state != "play":
             return
         self._update_energy_balls(dt)
 
@@ -1759,6 +1848,12 @@ class BossPattern:
         while self.final_energy_timer <= 0.0:
             self.final_energy_timer += FINAL_ENERGY_INTERVAL
             self._spawn_final_aimed_energy()
+
+        if self.final_vertical_lasers:
+            self.final_vertical_laser_timer -= dt
+            while self.final_vertical_laser_timer <= 0.0:
+                self.final_vertical_laser_timer += FINAL_VERTICAL_LASER_INTERVAL
+                self._spawn_vertical_laser()
 
     def _state_final_lasers(self, dt):
         """추적 레이저로 스스로 HP를 소모한다. HP 60 대사 이후에는 두 발씩 쏜다."""

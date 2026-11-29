@@ -27,6 +27,7 @@ SKILL_ATTACK_DAMAGE = 8  # 스킬(대시) 공격 데미지
 PHASE_HP_RANGES = ((100, 66), (66, 33), (33, 1))
 PHASE_MIN_HP = (66, 33)  # 1/2페이즈가 내려가지 않는 최소 체력
 PHASE_FLOORS = (66, 33, 1)  # 각 페이즈의 체력 하한 (3페이즈는 죽지 않는다)
+FINAL_PHASE = 4  # 3페이즈 이후 추적 레이저 결전을 별도 페이즈로 분리
 BOSS_SPEED = 105.0  # 플레이어를 향해 걸어가는 속도
 ENTRY_WALK_SPEED = 260.0  # 대사 전 연출에서 화면 오른쪽에서 걸어오는 속도
 ENTRY_IDLE_TIME = 1.4  # 걸어온 뒤 대사가 시작되기 전까지 멈춰 있는 시간
@@ -92,7 +93,7 @@ class Boss:
 
     @property
     def phase(self):
-        """체력 기준 페이즈. 기믹 종료 후에는 2페이즈 이상을 유지한다."""
+        """체력 기준 페이즈. 기믹/최종 결전은 명시적 페이즈를 유지한다."""
         return max(phase_for_hp(self.hp), self.phase_state)
 
     @property

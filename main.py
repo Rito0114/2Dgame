@@ -24,7 +24,7 @@ from girl import Girl
 from stage1 import SPEC as STAGE1_SPEC
 from stage2 import SPEC as STAGE2_SPEC
 from stage3 import SPEC as STAGE3_SPEC
-from boss import (BASIC_ATTACK_DAMAGE, Boss, PHASE_HP_RANGES,
+from boss import (BASIC_ATTACK_DAMAGE, Boss, FINAL_PHASE, PHASE_HP_RANGES,
                   SKILL_ATTACK_DAMAGE)
 from item import Coin, HeartPickup, coin_image
 from lamp import Lamp
@@ -73,7 +73,7 @@ DEV_BOSS_PHASE_LABELS = {
     "phase3_hp1": "HP 1 (기믹 대사 직전)",
     "missile": "대사 후 미사일 탄막",
     "last_story": "최종 대사 직전",
-    "final": "최종 결전(추적 레이저)",
+    "final": "FINAL 페이즈(최종 결전)",
 }
 # QTE 키 입력 (일반 조작과 충돌하지 않게 여기서 매핑한다).
 QTE_KEYS = {sdl2.SDLK_q: "Q", sdl2.SDLK_w: "W",
@@ -1238,8 +1238,8 @@ class Game:
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
             return
-        if self.story.key in ("3_phase2", "3_hp60", "3_final", "3_gimmick",
-                              "3_last") and self.boss_pattern is not None:
+        if self.story.key in ("3_phase2", "3_hp60", "3_hp30", "3_final",
+                              "3_gimmick", "3_last") and self.boss_pattern is not None:
             notify = None
             if self.story.key == "3_gimmick":
                 # HP 1 대사가 끝나면 3페이즈 탄막을 처음부터 다시 시작한다.
@@ -1249,7 +1249,7 @@ class Game:
                 # 최종 대사가 끝나면 HP 100으로 되살아나 추적 레이저 결전을 시작한다.
                 notify = getattr(self.boss_pattern,
                                  "on_phase3_last_story_finished", None)
-            elif self.story.key != "3_hp60":
+            elif self.story.key not in ("3_hp60", "3_hp30"):
                 # 대사가 끝나면 남은 쓰러짐 시간에 상관없이 보스를 일어나게 한다.
                 notify = getattr(self.boss_pattern,
                                  "on_phase2_story_finished", None)
@@ -1335,6 +1335,18 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
+    def begin_hp30_story(self):
+        """최종 결전에서 보스 체력 30에 도달하면 대사를 재생한다."""
+        if self.state != "play":
+            return
+        if self.boss_pattern is not None:
+            self.boss_pattern.sync_final_boss_pose()
+        first = self.story.reset("3_hp30")
+        self.state = "cutscene"
+        self._apply_story_effect(first)
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
+
     def begin_final_story(self):
         """최종 기믹을 끝내고 보스가 쓰러진 뒤 대사를 재생한다."""
         if self.state != "play":
@@ -1370,7 +1382,7 @@ class Game:
 
     def _finish_story(self):
         """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key in (3, "3_phase2", "3_hp60", "3_final",
+        if self.story.key in (3, "3_phase2", "3_hp60", "3_hp30", "3_final",
                               "3_gimmick", "3_last"):
             self.finish_cutscene()
         else:
@@ -2466,7 +2478,9 @@ class Game:
         boss = self.world.boss
         cx = WIDTH * 0.5
         y = HEIGHT - 116
-        self.text.draw(20, cx, y + 22, "보스  PHASE %d / 3" % boss.phase,
+        phase_label = ("보스  PHASE FINAL" if boss.phase_state == FINAL_PHASE
+                       else "보스  PHASE %d / 3" % boss.phase)
+        self.text.draw(20, cx, y + 22, phase_label,
                        (255, 210, 170), "center")
         left, right = cx - 200, cx + 200
         pico2d.draw_rectangle(left, y - 5, right, y + 5, 40, 24, 34, 220,
@@ -2675,10 +2689,16 @@ class Game:
         elif phase in ("gimmick", "phase2", "move_right", "skill1",
                        "skill2", "collapse", "down", "rise", "hp33"):
             phase_num = 2
+        elif phase == "final":
+            phase_num = FINAL_PHASE
         else:
             phase_num = 3
-        label = ("다시 시작" if self.boss_pattern is None
-                 else "%d페이즈부터 다시 시작" % phase_num)
+        if self.boss_pattern is None:
+            label = "다시 시작"
+        elif phase_num == FINAL_PHASE:
+            label = "FINAL 페이즈부터 다시 시작"
+        else:
+            label = "%d페이즈부터 다시 시작" % phase_num
         self.text.draw(20, WIDTH // 2, HEIGHT // 2 - 56,
                        "R 키를 눌러 " + label, (175, 195, 225), "center")
 
