@@ -64,6 +64,8 @@ GRENADE_SHAKE = 18.0  # 수류탄 폭발 시 화면 흔들림 진폭
 ROCK_FALL_TIME = 0.6
 ROCK_STUN_TIME = 5.0
 PHASE2_STORY_DELAY = 1.0  # 낙석으로 쓰러진 뒤 대사가 나오기까지의 시간
+HP60_STORY_HP = 60  # 최종 결전에서 대사가 발동되는 체력
+HP60_STORY_DELAY = 1.0  # HP 60 도달 후 대사까지 기다리는 시간
 PHASE2_FINAL_STORY_DELAY = 1.0  # 최종 기믹 후 쓰러진 뒤 대사까지의 시간
 PHASE2_FLOAT_HEIGHT = 190.0  # Skill1 로 떠오를 높이
 PHASE2_ANIM_TIME = RISING_TIME  # 일어나는 애니메이션이 끝날 때까지 유지
@@ -298,6 +300,10 @@ class BossPattern:
         self.laser_spawn_timer = 0.0
         self.gimmick_done = False  # 기믹 완료 후 HP 67이어도 재시작하지 않는다
         self.phase2_story_shown = False  # 낙석 후 2페이즈 대사 재생 여부
+        self.final_hp60_story_shown = False  # 최종 결전 HP 60 대사 재생 여부
+        self.final_hp60_story_pending = False  # HP 60 도달 후 1초 대기 중인지
+        self.final_hp60_story_delay = 0.0  # HP 60 대사까지 남은 시간
+        self.final_double_lasers = False  # HP 60 대사 이후 2발 동시 발사
         self.final_story_pending = False  # 최종 기믹 QTE 성공 후 쓰러졌는지
         self.final_story_shown = False  # 최종 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
@@ -502,6 +508,34 @@ class BossPattern:
             self.volley_shaken = True
             self.game.shake = max(self.game.shake, GRENADE_SHAKE)
 
+    def schedule_final_hp60_story(self):
+        """최종 결전 HP 60 도달을 기록하고 1초 뒤 대사를 예약한다."""
+        if (self.state not in FINAL_STATES or self.final_hp60_story_shown
+                or self.final_hp60_story_pending
+                or self.boss.hp > HP60_STORY_HP):
+            return
+        self.final_hp60_story_pending = True
+        self.final_hp60_story_delay = HP60_STORY_DELAY
+
+    def update_final_hp60_story_delay(self, dt):
+        """HP 60 도달 1초 뒤 대사를 시작한다. 시작했으면 True."""
+        if (not self.final_hp60_story_pending or self.final_hp60_story_shown
+                or self.state not in FINAL_STATES
+                or self.game.state != "play"):
+            return False
+        self.final_hp60_story_delay = max(
+            0.0, self.final_hp60_story_delay - dt)
+        if self.final_hp60_story_delay > 0.0:
+            return False
+        self.final_hp60_story_pending = False
+        self.final_hp60_story_shown = True
+        # 이 대사 이후에는 추적 레이저를 한 번에 두 발씩 발사한다.
+        self.final_double_lasers = True
+        notify = getattr(self.game, "begin_hp60_story", None)
+        if notify is not None:
+            notify()
+        return self.game.state != "play"
+
     # ------------------------------------------------------------------
     # 상태 업데이트
     # ------------------------------------------------------------------
@@ -521,15 +555,20 @@ class BossPattern:
                 self.game.girl.die()
         self._update_deadshot(dt)
 
+        # 최종 결전 HP 60 대사는 1초 뒤에 시작한다.
+        if self.update_final_hp60_story_delay(dt):
+            return
+
         # HP 67 이하 감지는 한 번만 진입한다.
         if not self.gimmick_done and self.state not in AIM_STATES \
                 and boss.hp <= GIMMICK_HP:
             self._begin_gimmick()
 
-        # 2페이즈에서 HP가 34 미만이 되면 보스가 다시 떠오르며 QTE를 시작한다.
-        if (boss.phase_state >= 2 and not self.qte_done
+        # 일반 보스전 2페이즈에서만 QTE를 시작한다. 최종 결전에서는 재생하지 않는다.
+        if (boss.phase_state == 2 and not self.qte_done
                 and boss.hp <= QTE_HP_THRESHOLD
-                and self.state not in QTE_STATES):
+                and self.state not in QTE_STATES
+                and self.state not in FINAL_STATES):
             self._begin_qte()
 
         # 3페이즈 HP 하한(1)에 닿으면 전부 쏟아부어 대사를 재생한다.
@@ -704,6 +743,17 @@ class BossPattern:
         self.final_from_x = boss.x
         self.final_laser_timer = FINAL_LASER_INTERVAL
         self.final_laser_shots = 0
+        self.final_hp60_story_shown = False
+        self.final_hp60_story_pending = False
+        self.final_hp60_story_delay = 0.0
+        self.final_double_lasers = False
+        # 최종 결전은 일반 보스전의 기믹/QTE/HP1 대사를 이미 끝낸 상태다.
+        self.gimmick_done = True
+        self.qte_done = True
+        self.phase3_gimmick_started = True
+        self.phase3_gimmick_revive_delay = 0.0
+        self.final_story_pending = False
+        self.final_story_shown = True
         self.energy_balls = []
         self.lasers = []
         self.game.bullets.clear()
@@ -847,6 +897,10 @@ class BossPattern:
         self.energy_balls = []
         self.final_story_pending = False
         self.final_story_shown = False
+        self.final_hp60_story_shown = False
+        self.final_hp60_story_pending = False
+        self.final_hp60_story_delay = 0.0
+        self.final_double_lasers = False
         self.qte_done = False
         self.phase3_gimmick_started = False
         self.phase3_gimmick_revive_delay = 0.0
@@ -909,16 +963,21 @@ class BossPattern:
         boss.hp = 66
         boss.phase_state = 2
         self.gimmick_done = True
+        if phase in ("hp33", "phase3_story", "phase3", "phase3_hp1",
+                     "missile", "last_story"):
+            self.final_hp60_story_shown = True  # 결전 전이므로 대사 대상이 아니다.
 
         if phase == "hp33":
             # HP 33 = 2→3페이즈 경계이자 최종 QTE 발동 지점.
             # 아래 phase2_skill2 설정을 그대로 통과하면 다음 프레임에 QTE가 시작된다.
             boss.hp = 33
+            self.final_hp60_story_shown = True
             self.qte_done = False
         elif phase == "phase3_story":
             # QTE 성공 직후 쓰러진 상태. 1초 뒤 '3_final' 대사가 재생되고,
             # 대사가 끝나면 3페이즈 탄막으로 진입한다.
             boss.hp = 33
+            self.final_hp60_story_shown = True
             self.qte_done = True
             self.final_story_pending = True
             self.final_story_shown = False
@@ -1127,6 +1186,8 @@ class BossPattern:
                 if self.boss.hp <= 0 and self.state in FINAL_STATES:
                     self._finish_final_duel()
                     return
+                # 최종 결전 중 HP 60 도달: 1초 뒤에 대사를 시작하도록 예약한다.
+                self.schedule_final_hp60_story()
 
             end = warn + active
             if laser["t"] >= end:
@@ -1569,12 +1630,19 @@ class BossPattern:
         self.game.girl.set_input_lock(False)
         self._enter("final_lasers")
 
-    def _spawn_tracking_laser(self):
+    def _spawn_tracking_laser(self, play_sound=True, avoid_x=None):
         """상단 가장자리의 무작위 지점에서 캐릭터를 향하는 레이저를 예고한다."""
         girl = self.game.girl
         target = (girl.focus_x(), girl.y + girl.HITBOX_H * 0.5)
-        origin_x = self.game.camera + random.uniform(
-            SCREEN_MARGIN, SCREEN_WIDTH - SCREEN_MARGIN)
+        left = self.game.camera + SCREEN_MARGIN
+        right = self.game.camera + SCREEN_WIDTH - SCREEN_MARGIN
+        origin_x = random.uniform(left, right)
+        if avoid_x is not None and abs(origin_x - avoid_x) < SCREEN_WIDTH * 0.3:
+            # 두 발이 거의 같은 자리에서 나오지 않도록 반대쪽으로 밀어준다.
+            if avoid_x <= (left + right) * 0.5:
+                origin_x = min(right, avoid_x + SCREEN_WIDTH * 0.4)
+            else:
+                origin_x = max(left, avoid_x - SCREEN_WIDTH * 0.4)
         self.lasers.append({
             "t": 0.0,
             "y": girl.y,
@@ -1589,7 +1657,8 @@ class BossPattern:
             "locked": False,
         })
         self.final_laser_shots += 1
-        self.game.sfx.play("skill_sound.mp3", 0.4)
+        if play_sound:
+            self.game.sfx.play("skill_sound.mp3", 0.4)
 
     def _tracked_laser_end(self, laser):
         """시작점에서 목표 방향으로 화면 가로 길이만큼 떨어진 끝점을 돌려준다."""
@@ -1620,7 +1689,7 @@ class BossPattern:
         return math.hypot(px - cx, py - cy) <= FINAL_LASER_HIT_RADIUS
 
     def _state_final_lasers(self, dt):
-        """중앙에서 캐릭터를 추적하는 레이저를 쏘며 스스로 HP를 소모한다."""
+        """추적 레이저로 스스로 HP를 소모한다. HP 60 대사 이후에는 두 발씩 쏜다."""
         boss = self.boss
         self.game.camera_follow = "boss"
         self._clamp_girl_to_screen()
@@ -1634,7 +1703,13 @@ class BossPattern:
         self.final_laser_timer -= dt
         if self.final_laser_timer <= 1e-9:
             self.final_laser_timer += FINAL_LASER_INTERVAL
-            self._spawn_tracking_laser()
+            if self.final_double_lasers:
+                # HP 60 대사 이후에는 같은 순간에 두 발을 발사한다.
+                self._spawn_tracking_laser()
+                first_x = self.lasers[-1]["origin"][0]
+                self._spawn_tracking_laser(play_sound=False, avoid_x=first_x)
+            else:
+                self._spawn_tracking_laser()
 
         self._update_lasers(dt, spawn=False)
 

@@ -1238,8 +1238,9 @@ class Game:
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
             return
-        if self.story.key in ("3_phase2", "3_final", "3_gimmick", "3_last") \
-                and self.boss_pattern is not None:
+        if self.story.key in ("3_phase2", "3_hp60", "3_final", "3_gimmick",
+                              "3_last") and self.boss_pattern is not None:
+            notify = None
             if self.story.key == "3_gimmick":
                 # HP 1 대사가 끝나면 3페이즈 탄막을 처음부터 다시 시작한다.
                 notify = getattr(self.boss_pattern,
@@ -1248,7 +1249,7 @@ class Game:
                 # 최종 대사가 끝나면 HP 100으로 되살아나 추적 레이저 결전을 시작한다.
                 notify = getattr(self.boss_pattern,
                                  "on_phase3_last_story_finished", None)
-            else:
+            elif self.story.key != "3_hp60":
                 # 대사가 끝나면 남은 쓰러짐 시간에 상관없이 보스를 일어나게 한다.
                 notify = getattr(self.boss_pattern,
                                  "on_phase2_story_finished", None)
@@ -1322,6 +1323,16 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
+    def begin_hp60_story(self):
+        """최종 결전에서 보스 체력 60에 도달하면 대사를 재생한다."""
+        if self.state != "play":
+            return
+        first = self.story.reset("3_hp60")
+        self.state = "cutscene"
+        self._apply_story_effect(first)
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
+
     def begin_final_story(self):
         """최종 기믹을 끝내고 보스가 쓰러진 뒤 대사를 재생한다."""
         if self.state != "play":
@@ -1355,8 +1366,8 @@ class Game:
 
     def _finish_story(self):
         """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key in (3, "3_phase2", "3_final", "3_gimmick",
-                              "3_last"):
+        if self.story.key in (3, "3_phase2", "3_hp60", "3_final",
+                              "3_gimmick", "3_last"):
             self.finish_cutscene()
         else:
             self.begin_stage_intro()
@@ -2826,10 +2837,10 @@ def main():
                             and game.skill_popup_time >= SKILL_POPUP_INPUT_DELAY):
                         game.close_skill_unlock()
                 elif ev.key == sdl2.SDLK_ESCAPE:
+                    # ESC는 플레이 중 일시정지만 한다. 대사/클리어/게임오버에서
+                    # 실수로 눌려도 게임이 종료되지 않게 한다.
                     if game.state == "play":
                         game.toggle_pause()
-                    else:
-                        running = False
                 elif ev.key == sdl2.SDLK_p and game.state == "play":
                     game.toggle_pause()
                 elif (game.state == "play" and ev.key in QTE_KEYS
