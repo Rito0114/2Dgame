@@ -140,6 +140,10 @@ FINAL_VERTICAL_LASER_WARN_TIME = 2.0  # 수직 레이저 경고 시간
 FINAL_VERTICAL_LASER_ACTIVE_TIME = 0.8  # 수직 레이저 발사 유지 시간
 FINAL_VERTICAL_LASER_LOCK_BEFORE = 1.0  # 발사 1초 전부터 조준 고정
 FINAL_VERTICAL_LASER_HIT_RADIUS = 34.0  # 수직 레이저 피격 반경
+FINAL_HORIZONTAL_LASER_INTERVAL = 2.5  # 수직 레이저 이후 수평 레이저 간격
+FINAL_HORIZONTAL_LASER_WARN_TIME = 2.0  # 수평 레이저 경고 시간
+FINAL_HORIZONTAL_LASER_ACTIVE_TIME = 0.8  # 수평 레이저 발사 유지 시간
+FINAL_HORIZONTAL_LASER_LOCK_BEFORE = 1.0  # 발사 1초 전부터 조준 고정
 FINAL_STATES = ("final_rise", "final_move", "final_lasers")
 
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
@@ -326,6 +330,8 @@ class BossPattern:
         self.final_hp30_story_delay = 0.0  # HP 30 대사까지 남은 시간
         self.final_vertical_lasers = False  # HP 30 이후 수직 추적 레이저 사용 여부
         self.final_vertical_laser_timer = FINAL_VERTICAL_LASER_INTERVAL
+        self.final_horizontal_lasers = False  # 수직 레이저 이후 수평 추적 레이저
+        self.final_horizontal_laser_timer = FINAL_HORIZONTAL_LASER_INTERVAL
         self.final_story_pending = False  # 최종 기믹 QTE 성공 후 쓰러졌는지
         self.final_story_shown = False  # 최종 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
@@ -820,6 +826,8 @@ class BossPattern:
         self.final_hp30_story_delay = 0.0
         self.final_vertical_lasers = False
         self.final_vertical_laser_timer = FINAL_VERTICAL_LASER_INTERVAL
+        self.final_horizontal_lasers = False
+        self.final_horizontal_laser_timer = FINAL_HORIZONTAL_LASER_INTERVAL
         # 최종 결전은 일반 보스전의 기믹/QTE/HP1 대사를 이미 끝낸 상태다.
         self.gimmick_done = True
         self.qte_done = True
@@ -988,6 +996,8 @@ class BossPattern:
         self.final_hp30_story_delay = 0.0
         self.final_vertical_lasers = False
         self.final_vertical_laser_timer = FINAL_VERTICAL_LASER_INTERVAL
+        self.final_horizontal_lasers = False
+        self.final_horizontal_laser_timer = FINAL_HORIZONTAL_LASER_INTERVAL
         self.qte_done = False
         self.phase3_gimmick_started = False
         self.phase3_gimmick_revive_delay = 0.0
@@ -1268,10 +1278,14 @@ class BossPattern:
                         # 수직 레이저는 시작점과 끝점의 x를 함께 추적한다.
                         laser["origin"] = (x, float(SCREEN_HEIGHT))
                         laser["target"] = (x, 0.0)
+                        laser["y"] = girl.y
+                    elif laser.get("horizontal_tracking"):
+                        # 수평 레이저는 화면을 가로지르는 높이만 추적한다.
+                        laser["y"] = girl.y
                     else:
                         laser["target"] = (
                             x, girl.y + girl.HITBOX_H * 0.5)
-                    laser["y"] = girl.y
+                        laser["y"] = girl.y
                 else:
                     laser["locked"] = True
 
@@ -1294,9 +1308,13 @@ class BossPattern:
             alive.append(laser)
             if laser["t"] < warn or laser["hit"]:
                 continue
-            # 추적 레이저는 대각선 선분과의 거리로, 기존 레이저는 높이로 판정한다.
-            hits = (self._laser_hits_girl(laser) if laser.get("tracking")
-                    else abs(girl.y - laser["y"]) <= LASER_HIT_HEIGHT)
+            # 대각선 추적 레이저는 선분과의 거리로, 수평 레이저는 높이로 판정한다.
+            if laser.get("horizontal_tracking"):
+                hits = abs(girl.y - laser["y"]) <= LASER_HIT_HEIGHT
+            elif laser.get("tracking"):
+                hits = self._laser_hits_girl(laser)
+            else:
+                hits = abs(girl.y - laser["y"]) <= LASER_HIT_HEIGHT
             if hits:
                 if girl.take_hit(laser["y"]):
                     # QTE 실패(시간 초과) 발사는 피격 모션 후 즉사한다.
@@ -1808,6 +1826,10 @@ class BossPattern:
 
     def _spawn_vertical_laser(self):
         """HP 30 이후 캐릭터 x를 추적하는 수직 레이저를 예고한다."""
+        if not self.final_horizontal_lasers:
+            # 첫 수직 레이저가 나온 뒤 2.5초마다 수평 레이저를 쏜다.
+            self.final_horizontal_lasers = True
+            self.final_horizontal_laser_timer = FINAL_HORIZONTAL_LASER_INTERVAL
         girl = self.game.girl
         x = girl.focus_x()
         self.lasers.append({
@@ -1823,6 +1845,24 @@ class BossPattern:
             "origin": (x, float(SCREEN_HEIGHT)),
             "target": (x, 0.0),
             "lock_before": FINAL_VERTICAL_LASER_LOCK_BEFORE,
+            "locked": False,
+        })
+        self.game.sfx.play("skill_sound.mp3", 0.35)
+
+    def _spawn_horizontal_laser(self):
+        """첫 수직 레이저 이후 캐릭터 높이를 추적하는 수평 레이저를 예고한다."""
+        girl = self.game.girl
+        self.lasers.append({
+            "t": 0.0,
+            "y": girl.y,
+            "hit": False,
+            "warn": FINAL_HORIZONTAL_LASER_WARN_TIME,
+            "active": FINAL_HORIZONTAL_LASER_ACTIVE_TIME,
+            "tracking": True,
+            "horizontal_tracking": True,
+            "self_damage": 0,  # 보스 HP는 기존 대각선 레이저만 깎는다.
+            "damage_done": True,
+            "lock_before": FINAL_HORIZONTAL_LASER_LOCK_BEFORE,
             "locked": False,
         })
         self.game.sfx.play("skill_sound.mp3", 0.35)
@@ -1854,6 +1894,13 @@ class BossPattern:
             while self.final_vertical_laser_timer <= 0.0:
                 self.final_vertical_laser_timer += FINAL_VERTICAL_LASER_INTERVAL
                 self._spawn_vertical_laser()
+
+        if self.final_horizontal_lasers:
+            self.final_horizontal_laser_timer -= dt
+            while self.final_horizontal_laser_timer <= 0.0:
+                self.final_horizontal_laser_timer += \
+                    FINAL_HORIZONTAL_LASER_INTERVAL
+                self._spawn_horizontal_laser()
 
     def _state_final_lasers(self, dt):
         """추적 레이저로 스스로 HP를 소모한다. HP 60 대사 이후에는 두 발씩 쏜다."""
@@ -2224,7 +2271,7 @@ class BossPattern:
         if self.state in ("qte_stand", "qte_float", "qte_place"):
             return
         for laser in self.lasers:
-            if laser.get("tracking"):
+            if laser.get("tracking") and not laser.get("horizontal_tracking"):
                 self._draw_tracking_laser(laser, camera_x, shake_x)
                 continue
             # 경고와 레이저 그림 모두 같은 시각적 높이에 둔다.
