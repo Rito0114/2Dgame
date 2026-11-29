@@ -116,6 +116,13 @@ PHASE3_GIMMICK_REVIVE_DELAY = 1.0  # 대사 종료 후 다시 일어나기까지
 PHASE3_MISSILE_INTERVAL = 5.0  # 대사 후 탄막 중 미사일 낙하 간격
 PHASE3_CENTER_X = 800.0  # 스테이지 3 맵 중앙 (world_w 1600 / 2)
 
+# 최종 대사 이후: HP 100 회복 → 중앙으로 상승 → 캐릭터 추적 레이저 결전.
+FINAL_LASER_SELF_DAMAGE = 5  # 레이저를 한 번 발사할 때마다 보스 HP 감소
+FINAL_LASER_INTERVAL = 2.5  # 추적 레이저 발사 간격
+FINAL_LASER_WARN_TIME = 1.2  # 캐릭터 위치를 따라가는 경고 시간
+FINAL_LASER_ACTIVE_TIME = 0.8  # 발사 유지 시간
+FINAL_STATES = ("final_rise", "final_move", "final_lasers")
+
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
 # 정사각형으로 잘라 중심을 고정하면 프레임 흔들림 없이 그릴 수 있다.
 ENERGY_BALL_FILE = os.path.join(BASE_DIR, "sprites", "object",
@@ -188,7 +195,7 @@ AIM_STATES = ("gimmick_start", "grenade", "aimed_grenade",
               "rock_stun", "rock_stun_down", "phase2",
               "phase2_move_right", "phase2_skill1", "phase2_skill2",
               "phase2_collapse", "phase2_down", "phase2_rise_again") \
-             + QTE_STATES + PHASE3_STATES
+             + QTE_STATES + PHASE3_STATES + FINAL_STATES
 
 # 개발자 메뉴에서 이동할 수 있는 보스 페이즈 → 실제 상태 이름.
 DEV_PHASE_STATES = {
@@ -290,6 +297,10 @@ class BossPattern:
         self.phase3_gimmick_started = False  # HP 1 도달 최종 기믹 대사 재생 여부
         self.phase3_gimmick_revive_delay = 0.0  # 대사 후 1초 뒤 재기 타이머
         self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL  # 미사일 낙하 타이머
+        # 최종 대사 후 결전: 중앙 상승 → 추적 레이저.
+        self.final_from_x = 0.0
+        self.final_laser_timer = FINAL_LASER_INTERVAL
+        self.final_laser_shots = 0
         self.qte_place_from = None  # 상자 1층으로 옮기기 전 캐릭터 위치
         self.qte_place_phase = "run"  # run → jump: 달려간 뒤 점프해 올라간다
         self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
@@ -680,6 +691,38 @@ class BossPattern:
         self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
         self._reset_phase3_barrage()
 
+    def on_phase3_last_story_finished(self):
+        """최종 대사가 끝나면 HP 100으로 되살아나 추적 레이저 결전을 시작한다."""
+        boss = self.boss
+        self.final_from_x = boss.x
+        self.final_laser_timer = FINAL_LASER_INTERVAL
+        self.final_laser_shots = 0
+        self.energy_balls = []
+        self.lasers = []
+        self.game.bullets.clear()
+        self.game.bombs.bombs.clear()
+
+        # 플레이어 공격으로는 더 이상 체력이 줄지 않는다. 레이저 발사만 HP를 깎는다.
+        boss.hp = boss.max_hp
+        boss.alive = True
+        boss.hp_locked = True
+        boss.finishable = False
+        boss.hovering = True
+        boss.stunned = False
+        boss.stun_sheet = None
+        boss.anim_time = 0.0
+        boss.hit_time = 0.0
+        boss.hit_cooldown = 0.0
+        boss.rise_time = 0.0
+        boss.float_offset = 0.0
+        boss.x = self.final_from_x
+        boss.walking = False
+        boss.phase_state = 3
+        self._clear_attack()
+        self.game.camera_follow = "boss"
+        self.game.girl.set_input_lock(True)
+        self._enter("final_rise")
+
     def _finish_rock_stun(self):
         """낙석 기절을 끝내고 보스를 일어나게 한 뒤 2페이즈로 진입한다."""
         self.boss.stunned = False
@@ -782,6 +825,10 @@ class BossPattern:
         self.phase3_gimmick_started = False
         self.phase3_gimmick_revive_delay = 0.0
         self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
+        self.final_from_x = 0.0
+        self.final_laser_timer = FINAL_LASER_INTERVAL
+        self.final_laser_shots = 0
+        self.game.phase3_last_story_started = False
         self.qte_place_from = None
         self.qte_place_phase = "run"
         self.qte_keys = []
@@ -1001,9 +1048,24 @@ class BossPattern:
         girl = self.game.girl
         alive = []
         for laser in self.lasers:
-            laser["t"] += dt
             warn = laser.get("warn", LASER_WARN_TIME)
             active = laser.get("active", LASER_ACTIVE_TIME)
+
+            # 최종 결전 레이저는 경고 동안 캐릭터 높이를 실시간으로 추적하고,
+            # 발사 순간 그 높이로 고정된다.
+            if laser.get("tracking") and laser["t"] < warn:
+                laser["y"] = girl.y
+
+            laser["t"] += dt
+            if laser["t"] >= warn and laser.get("self_damage") \
+                    and not laser.get("damage_done", False):
+                laser["damage_done"] = True
+                self.boss.hp = max(0, self.boss.hp - laser["self_damage"])
+                self.game.shake = max(self.game.shake, 8.0)
+                if self.boss.hp <= 0 and self.state in FINAL_STATES:
+                    self._finish_final_duel()
+                    return
+
             end = warn + active
             if laser["t"] >= end:
                 continue
@@ -1402,6 +1464,101 @@ class BossPattern:
         self.game.sfx.play("skill_sound.mp3", 0.7)
         self.game.girl.set_input_lock(False)
         self._enter("phase3_barrage")
+
+    # ------------------------------------------------------------------
+    # 최종 대사 후 결전: HP 100 → 중앙 상승 → 캐릭터 추적 레이저
+    # ------------------------------------------------------------------
+    def _state_final_rise(self, dt):
+        """쓰러졌던 보스가 제자리에서 떠오른다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        t = min(1.0, boss.rise_time / PHASE3_RISE_TIME)
+        eased = t * t * (3.0 - 2.0 * t)
+        boss.x = self.final_from_x
+        boss.float_offset = PHASE3_FLOAT_HEIGHT * eased
+        boss.walking = False
+        if t < 1.0:
+            return
+        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        self._clear_attack()
+        boss.play_attack("skill1")
+        self._enter("final_move")
+
+    def _state_final_move(self, dt):
+        """떠오른 뒤 맵 중앙으로 이동한다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        t = min(1.0, self.time / PHASE3_MOVE_TIME)
+        eased = t * t * (3.0 - 2.0 * t)
+        boss.x = self.final_from_x + (PHASE3_CENTER_X - self.final_from_x) * eased
+        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        boss.walking = False
+        if t < 1.0:
+            return
+        boss.x = PHASE3_CENTER_X
+        self._clear_attack()
+        boss.play_attack("skill2")
+        self.game.sfx.play("skill_sound.mp3", 0.7)
+        self.game.girl.set_input_lock(False)
+        self._enter("final_lasers")
+
+    def _spawn_tracking_laser(self):
+        """캐릭터의 현재 높이를 추적하는 레이저를 예고한 뒤 발사한다."""
+        self.lasers.append({
+            "t": 0.0,
+            "y": self.game.girl.y,
+            "hit": False,
+            "warn": FINAL_LASER_WARN_TIME,
+            "active": FINAL_LASER_ACTIVE_TIME,
+            "tracking": True,
+            "self_damage": FINAL_LASER_SELF_DAMAGE,
+            "damage_done": False,
+        })
+        self.final_laser_shots += 1
+        self.game.sfx.play("skill_sound.mp3", 0.4)
+
+    def _state_final_lasers(self, dt):
+        """중앙에서 캐릭터를 추적하는 레이저를 쏘며 스스로 HP를 소모한다."""
+        boss = self.boss
+        self.game.camera_follow = "boss"
+        self._clamp_girl_to_screen()
+        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        boss.x = PHASE3_CENTER_X
+        boss.walking = False
+        if boss.attack_t is None:
+            self._clear_attack()
+            boss.play_attack("skill2")
+
+        self.final_laser_timer -= dt
+        if self.final_laser_timer <= 1e-9:
+            self.final_laser_timer += FINAL_LASER_INTERVAL
+            self._spawn_tracking_laser()
+
+        self._update_lasers(dt, spawn=False)
+
+    def _finish_final_duel(self):
+        """추적 레이저가 HP를 0으로 만들면 보스를 쓰러뜨리고 스테이지를 클리어한다."""
+        boss = self.boss
+        boss.hp = 0
+        boss.alive = False
+        boss.hp_locked = False
+        boss.hovering = False
+        boss.float_offset = 0.0
+        boss.stunned = True
+        boss.stun_sheet = "retire2"
+        boss.anim_time = 0.0
+        boss.walking = False
+        self._clear_attack()
+        self.lasers = []
+        self.energy_balls = []
+        self.game.bullets.clear()
+        self.game.girl.set_input_lock(False)
+        self.game.camera_follow = "girl"
+        notify = getattr(self.game, "_boss_defeated", None)
+        if notify is not None:
+            notify()
 
     # ------------------------------------------------------------------
     # HP 34 미만 QTE (상자 1층 이동 → 경고 → 순서 입력 → 점프 → 전면 레이저)

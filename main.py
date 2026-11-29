@@ -1233,16 +1233,16 @@ class Game:
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
             return
-        if self.state == "cutscene" and self.story.key == "3_last":
-            # 최종 대사를 건너뛰어도 보스 쓰러뜨림은 확정이므로 스테이지 클리어.
-            self._clear_stage()
-            return
-        if self.story.key in ("3_phase2", "3_final", "3_gimmick") \
+        if self.story.key in ("3_phase2", "3_final", "3_gimmick", "3_last") \
                 and self.boss_pattern is not None:
             if self.story.key == "3_gimmick":
                 # HP 1 대사가 끝나면 3페이즈 탄막을 처음부터 다시 시작한다.
                 notify = getattr(self.boss_pattern,
                                  "on_phase3_gimmick_story_finished", None)
+            elif self.story.key == "3_last":
+                # 최종 대사가 끝나면 HP 100으로 되살아나 추적 레이저 결전을 시작한다.
+                notify = getattr(self.boss_pattern,
+                                 "on_phase3_last_story_finished", None)
             else:
                 # 대사가 끝나면 남은 쓰러짐 시간에 상관없이 보스를 일어나게 한다.
                 notify = getattr(self.boss_pattern,
@@ -1350,9 +1350,8 @@ class Game:
 
     def _finish_story(self):
         """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key == "3_last":
-            self._clear_stage()
-        elif self.story.key in (3, "3_phase2", "3_final", "3_gimmick"):
+        if self.story.key in (3, "3_phase2", "3_final", "3_gimmick",
+                              "3_last"):
             self.finish_cutscene()
         else:
             self.begin_stage_intro()
