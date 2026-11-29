@@ -23,9 +23,10 @@ BOSS_HEIGHT = Girl.HITBOX_H * BOSS_SIZE_SCALE
 BOSS_HP = 100  # 보스 최대 체력
 BASIC_ATTACK_DAMAGE = 2  # 기본 공격(펀치, 밟기) 데미지
 SKILL_ATTACK_DAMAGE = 8  # 스킬(대시) 공격 데미지
-# 페이즈 구간: 1페이즈 100~67, 2페이즈 66~34, 3페이즈 33~0
-PHASE_HP_RANGES = ((100, 67), (66, 34), (33, 0))
-PHASE_MIN_HP = (67, 34)  # 각 페이즈를 유지하는 최소 체력
+# 페이즈 구간 및 하한: 1페이즈 100~66, 2페이즈 66~33, 3페이즈 33~1
+PHASE_HP_RANGES = ((100, 66), (66, 33), (33, 1))
+PHASE_MIN_HP = (66, 33)  # 1/2페이즈가 내려가지 않는 최소 체력
+PHASE_FLOORS = (66, 33, 1)  # 각 페이즈의 체력 하한 (3페이즈는 죽지 않는다)
 BOSS_SPEED = 105.0  # 플레이어를 향해 걸어가는 속도
 ENTRY_WALK_SPEED = 260.0  # 대사 전 연출에서 화면 오른쪽에서 걸어오는 속도
 ENTRY_IDLE_TIME = 1.4  # 걸어온 뒤 대사가 시작되기 전까지 멈춰 있는 시간
@@ -157,7 +158,9 @@ class Boss:
                 or self.hit_cooldown > 0.0):
             return False
         self.hit_cooldown = 0.4
-        self.hp = max(0, self.hp - damage)
+        # 현재 페이즈의 하한 아래로는 체력이 떨어지지 않는다.
+        floor = PHASE_FLOORS[max(0, min(2, self.phase_state - 1))]
+        self.hp = max(floor, self.hp - damage)
         self.flash = FLASH_TIME
         self.hit_time = HIT_TIME
         if self.hp == 0:

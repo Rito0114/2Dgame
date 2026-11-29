@@ -1231,10 +1231,16 @@ class Game:
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
             return
-        if self.story.key in ("3_phase2", "3_final") \
+        if self.story.key in ("3_phase2", "3_final", "3_gimmick") \
                 and self.boss_pattern is not None:
-            # 대사가 끝나면 남은 쓰러짐 시간에 상관없이 보스를 일어나게 한다.
-            notify = getattr(self.boss_pattern, "on_phase2_story_finished", None)
+            if self.story.key == "3_gimmick":
+                # HP 1 대사가 끝나면 3페이즈 탄막을 처음부터 다시 시작한다.
+                notify = getattr(self.boss_pattern,
+                                 "on_phase3_gimmick_story_finished", None)
+            else:
+                # 대사가 끝나면 남은 쓰러짐 시간에 상관없이 보스를 일어나게 한다.
+                notify = getattr(self.boss_pattern,
+                                 "on_phase2_story_finished", None)
             if notify is not None:
                 notify()
         self.story.finished = True
@@ -1315,9 +1321,19 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
+    def begin_phase3_gimmick_story(self):
+        """HP 1 도달: 보스가 가진 것을 전부 쏟아부으기 직전 대사를 재생한다."""
+        if self.state != "play":
+            return
+        first = self.story.reset("3_gimmick")
+        self.state = "cutscene"
+        self._apply_story_effect(first)
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
+
     def _finish_story(self):
         """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key in (3, "3_phase2", "3_final"):
+        if self.story.key in (3, "3_phase2", "3_final", "3_gimmick"):
             self.finish_cutscene()
         else:
             self.begin_stage_intro()
@@ -2405,7 +2421,7 @@ class Game:
         if ratio > 0.0:
             pico2d.draw_rectangle(left, y - 4, left + 400 * ratio, y + 4,
                                   255, 120, 90, 240, filled=True)
-        # 페이즈 경계선: 67(1→2), 34(2→3)
+        # 페이즈 경계선: 66(1→2), 33(2→3)
         for high, low in PHASE_HP_RANGES[:-1]:
             mark_x = left + 400 * low / boss.max_hp
             pico2d.draw_line(mark_x, y - 6, mark_x, y + 6, 20, 20, 28)

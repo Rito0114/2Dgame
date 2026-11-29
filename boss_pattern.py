@@ -52,7 +52,7 @@ DOWNTIME_DURATION = 10.0
 # ---------------------------------------------------------------------------
 # 1페이즈 기믹
 # ---------------------------------------------------------------------------
-GIMMICK_HP = 67
+GIMMICK_HP = 66  # 1페이즈 체력 하한에서 기믹 진입
 GIMMICK_START_TIME = 0.8
 VOLLEY_COUNT = 3
 VOLLEY_BOMBS = 5
@@ -88,7 +88,7 @@ PHASE2_COLLAPSE_TIME = 1.2  # 빠른 동시 발사 후 바닥으로 내려오는
 PHASE2_DOWN_TIME = 6.0  # 쓰러져 있는 동안 무적이 풀리는 시간
 
 # HP 34 미만 QTE: 상자 1층 이동 → 세 높이 경고 → 키 입력 → 점프 회피 → 전면 레이저
-QTE_HP_THRESHOLD = 34
+QTE_HP_THRESHOLD = 33  # 2페이즈 체력 하한에서 QTE 진입
 QTE_RUN_SPEED = 400.0  # 상자까지 달려가는 속도 (천천히 뛰어가도록)
 QTE_PLACE_TIMEOUT = 4.0  # 배치 연출 전체 제한 시간 (천천히 달려도 잘 도착하도록)
 QTE_WARN_TIME = 2.0  # 세 높이 경고 표시 시간
@@ -111,6 +111,7 @@ PHASE3_MOVE_TIME = 1.0  # 떠오른 뒤 맵 중앙까지 가로로 이동하는 
 PHASE3_BARRAGE_TIME = 40.0  # 탄막 지속 시간
 PHASE3_COLLAPSE_TIME = 1.4  # 탄막 종료 후 바닥으로 내려오는 시간
 PHASE3_DOWN_TIME = 6.0  # 쓰러진 뒤 다시 일어나기까지의 시간
+PHASE3_GIMMICK_HP = 1  # 3페이즈 체력 하한에서 최종 기믹 대사 발동
 PHASE3_CENTER_X = 800.0  # 스테이지 3 맵 중앙 (world_w 1600 / 2)
 
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
@@ -284,6 +285,7 @@ class BossPattern:
         self.final_story_pending = False  # 최종 기믹 QTE 성공 후 쓰러졌는지
         self.final_story_shown = False  # 최종 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
+        self.phase3_gimmick_started = False  # HP 1 도달 최종 기믹 대사 재생 여부
         self.qte_place_from = None  # 상자 1층으로 옮기기 전 캐릭터 위치
         self.qte_place_phase = "run"  # run → jump: 달려간 뒤 점프해 올라간다
         self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
@@ -504,9 +506,19 @@ class BossPattern:
 
         # 2페이즈에서 HP가 34 미만이 되면 보스가 다시 떠오르며 QTE를 시작한다.
         if (boss.phase_state >= 2 and not self.qte_done
-                and boss.hp < QTE_HP_THRESHOLD
+                and boss.hp <= QTE_HP_THRESHOLD
                 and self.state not in QTE_STATES):
             self._begin_qte()
+
+        # 3페이즈 HP 하한(1)에 닿으면 전부 쏟아부어 대사를 재생한다.
+        if (boss.phase_state >= 3 and not self.phase3_gimmick_started
+                and boss.hp <= PHASE3_GIMMICK_HP):
+            notify = getattr(self.game, "begin_phase3_gimmick_story", None)
+            if notify is not None and self.game.state == "play":
+                self.phase3_gimmick_started = True
+                notify()
+                if self.game.state != "play":
+                    return
 
         getattr(self, "_state_" + self.state)(dt)
 
@@ -657,6 +669,11 @@ class BossPattern:
             # 최종 대사가 끝나면 다시 일어나지 않고 3페이즈 탄막을 시작한다.
             self._begin_phase3()
 
+    def on_phase3_gimmick_story_finished(self):
+        """HP 1 대사가 끝나면 남은 탄막을 초기화하고 다시 시작한다."""
+        self.phase3_gimmick_started = True
+        self._reset_phase3_barrage()
+
     def _finish_rock_stun(self):
         """낙석 기절을 끝내고 보스를 일어나게 한 뒤 2페이즈로 진입한다."""
         self.boss.stunned = False
@@ -756,6 +773,7 @@ class BossPattern:
         self.final_story_pending = False
         self.final_story_shown = False
         self.qte_done = False
+        self.phase3_gimmick_started = False
         self.qte_place_from = None
         self.qte_place_phase = "run"
         self.qte_keys = []
@@ -1088,6 +1106,7 @@ class BossPattern:
         self.game.boss_phase_checkpoint = "phase3"
         self.gimmick_done = True
         self.qte_done = True
+        self.phase3_gimmick_started = False
         self.final_story_pending = False
 
         boss.alive = True
