@@ -211,6 +211,10 @@ DEV_PHASE_STATES = {
     "hp33": "phase2_skill2",  # HP 33: 다음 프레임에 QTE가 발동된다.
     "phase3_story": "phase2_down",  # 최종 대사 직전(쓰러져 있는 상태)
     "phase3": "phase3_barrage",
+    "phase3_hp1": "phase3_down",  # HP 1 기믹 대사 직전
+    "missile": "phase3_barrage",  # 대사 후 미사일 탄막
+    "last_story": "phase3_down",  # 최종 대사 직전
+    "final": "final_lasers",  # 최종 대사 후 추적 레이저 결전
 }
 
 
@@ -793,13 +797,32 @@ class BossPattern:
             self.boss.play_attack("skill2")
             self._enter("phase2_skill2")
 
+    def _dev_begin_phase3_down(self, hp, finishable):
+        """개발자 이동: 3페이즈 쓰러짐 상태에서 대사를 기다린다."""
+        boss = self.boss
+        self._begin_phase3(hp=hp)
+        self.phase3_gimmick_started = finishable  # True면 기믹 대사 생략
+        self.phase3_gimmick_revive_delay = 0.0
+        self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
+        boss.x = PHASE3_CENTER_X
+        boss.hovering = False
+        boss.float_offset = 0.0
+        boss.rise_time = RISING_TIME
+        boss.stunned = True
+        boss.stun_sheet = "retire2"
+        boss.anim_time = 0.0
+        boss.finishable = finishable
+        self.game.girl.set_input_lock(False)
+        self._enter("phase3_down")
+
     def dev_set_phase(self, phase):
         """개발자 메뉴: 보스를 원하는 페이즈로 즉시 이동시킨다."""
         state = DEV_PHASE_STATES.get(phase, "idle")
         # 개발자 이동도 사망 재시작 체크포인트로 반영한다.
         if phase in ("phase1", "gimmick"):
             self.game.boss_phase_checkpoint = "phase1"
-        elif phase in ("phase3", "phase3_story"):
+        elif phase in ("phase3", "phase3_story", "phase3_hp1", "missile",
+                       "last_story", "final"):
             self.game.boss_phase_checkpoint = "phase3"
         else:
             self.game.boss_phase_checkpoint = "phase2"
@@ -904,6 +927,36 @@ class BossPattern:
             boss.anim_time = 0.0
             self.game.camera_follow = "boss"
             self._enter("phase2_down")
+            return
+        elif phase == "phase3_hp1":
+            # HP 1 쓰러짐: 다음 프레임에 '3_gimmick' 대사가 재생된다.
+            self._dev_begin_phase3_down(PHASE3_GIMMICK_HP, finishable=False)
+            return
+        elif phase == "missile":
+            # 대사 직후부터 미사일이 떨어지는 3페이즈 탄막.
+            self._begin_phase3(hp=PHASE3_GIMMICK_HP)
+            self.phase3_gimmick_started = True
+            self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
+            boss.x = PHASE3_CENTER_X
+            boss.float_offset = PHASE3_FLOAT_HEIGHT
+            boss.rise_time = RISING_TIME
+            self.game.girl.set_input_lock(False)
+            self._enter("phase3_barrage")
+            return
+        elif phase == "last_story":
+            # 미사일 탄막 후 쓰러진 상태. 한 대 때리면 최종 대사가 시작된다.
+            self._dev_begin_phase3_down(PHASE3_GIMMICK_HP, finishable=True)
+            return
+        elif phase == "final":
+            # 최종 대사 직후의 추적 레이저 결전.
+            boss.x = PHASE3_CENTER_X
+            boss.hp = 0
+            self.on_phase3_last_story_finished()
+            self.game.phase3_last_story_started = True
+            boss.float_offset = PHASE3_FLOAT_HEIGHT
+            self.final_from_x = PHASE3_CENTER_X
+            self.game.girl.set_input_lock(False)
+            self._enter("final_lasers")
             return
 
         if state == "phase2":
@@ -1165,7 +1218,7 @@ class BossPattern:
     # ------------------------------------------------------------------
     # 3페이즈 탄막: 최종 대사 종료 → 중앙으로 부상 → 40초 탄막 → 붕괴
     # ------------------------------------------------------------------
-    def _begin_phase3(self):
+    def _begin_phase3(self, hp=None):
         """보스를 맵 중앙으로 띄우고 탄막을 준비한다."""
         boss = self.boss
         self._clear_attack()
@@ -1183,6 +1236,7 @@ class BossPattern:
         self.final_story_pending = False
 
         boss.alive = True
+        boss.hp = 33 if hp is None else int(hp)
         boss.stunned = False
         boss.stun_sheet = None
         boss.hp_locked = False

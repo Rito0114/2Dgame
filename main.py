@@ -55,7 +55,8 @@ OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
 DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
 DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
                    "skill1", "skill2", "collapse", "down", "rise",
-                    "hp33", "phase3_story", "phase3")
+                    "hp33", "phase3_story", "phase3", "phase3_hp1",
+                    "missile", "last_story", "final")
 DEV_BOSS_PHASE_LABELS = {
     "phase1": "1페이즈",
     "gimmick": "기믹(HP 67)",
@@ -69,6 +70,10 @@ DEV_BOSS_PHASE_LABELS = {
     "hp33": "HP 33 (QTE 직전)",
     "phase3_story": "3페이즈 시작 대사",
     "phase3": "3페이즈 탄막",
+    "phase3_hp1": "HP 1 (기믹 대사 직전)",
+    "missile": "대사 후 미사일 탄막",
+    "last_story": "최종 대사 직전",
+    "final": "최종 결전(추적 레이저)",
 }
 # QTE 키 입력 (일반 조작과 충돌하지 않게 여기서 매핑한다).
 QTE_KEYS = {sdl2.SDLK_q: "Q", sdl2.SDLK_w: "W",
@@ -2650,7 +2655,13 @@ class Game:
                        "SCORE  %06d" % self.score, (230, 235, 250),
                        "center")
         phase = getattr(self, "boss_phase_checkpoint", "phase1")
-        phase_num = {"phase1": 1, "phase2": 2, "phase3": 3}.get(phase, 1)
+        if phase == "phase1":
+            phase_num = 1
+        elif phase in ("gimmick", "phase2", "move_right", "skill1",
+                       "skill2", "collapse", "down", "rise", "hp33"):
+            phase_num = 2
+        else:
+            phase_num = 3
         label = ("다시 시작" if self.boss_pattern is None
                  else "%d페이즈부터 다시 시작" % phase_num)
         self.text.draw(20, WIDTH // 2, HEIGHT // 2 - 56,
