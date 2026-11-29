@@ -1327,6 +1327,8 @@ class Game:
         """최종 결전에서 보스 체력 60에 도달하면 대사를 재생한다."""
         if self.state != "play":
             return
+        if self.boss_pattern is not None:
+            self.boss_pattern.sync_final_boss_pose()
         first = self.story.reset("3_hp60")
         self.state = "cutscene"
         self._apply_story_effect(first)
@@ -1357,6 +1359,8 @@ class Game:
         """미사일 기믹 후 쓰러진 보스를 마무리하면 최종 대사를 재생한다."""
         if self.state != "play":
             return
+        if self.boss_pattern is not None:
+            self.boss_pattern.sync_final_boss_pose()
         self.phase3_last_story_started = True
         first = self.story.reset("3_last")
         self.state = "cutscene"

@@ -108,6 +108,7 @@ QTE_STATES = ("qte_stand", "qte_float", "qte_place", "qte_warn",
 # 3페이즈 탄막: 최종 대사 후 중앙으로 올라가고, 40초 탄막 → 6초 쓰러짐 → 재기 반복.
 # ---------------------------------------------------------------------------
 PHASE3_FLOAT_HEIGHT = 240.0  # 탄막 중 부유 높이
+FINAL_FLOAT_HEIGHT = PHASE3_FLOAT_HEIGHT + 90.0  # 최종 결전에서는 더 높이 띄운다
 PHASE3_RISE_TIME = RISING_TIME  # 먼저 제자리에서 공중으로 떠오르는 시간
 PHASE3_MOVE_TIME = 1.0  # 떠오른 뒤 맵 중앙까지 가로로 이동하는 시간
 PHASE3_BARRAGE_TIME = 40.0  # 탄막 지속 시간
@@ -737,6 +738,13 @@ class BossPattern:
         self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
         self._reset_phase3_barrage()
 
+    def sync_final_boss_pose(self):
+        """최종 결전 대사 중에도 전투와 같은 보스 위치를 유지한다."""
+        boss = self.boss
+        boss.x = PHASE3_CENTER_X
+        boss.float_offset = FINAL_FLOAT_HEIGHT
+        boss.walking = False
+
     def on_phase3_last_story_finished(self):
         """최종 대사가 끝나면 HP 100으로 되살아나 추적 레이저 결전을 시작한다."""
         boss = self.boss
@@ -1015,7 +1023,7 @@ class BossPattern:
             boss.hp = 0
             self.on_phase3_last_story_finished()
             self.game.phase3_last_story_started = True
-            boss.float_offset = PHASE3_FLOAT_HEIGHT
+            boss.float_offset = FINAL_FLOAT_HEIGHT
             self.final_from_x = PHASE3_CENTER_X
             self.game.girl.set_input_lock(False)
             self._enter("final_lasers")
@@ -1602,11 +1610,11 @@ class BossPattern:
         t = min(1.0, boss.rise_time / PHASE3_RISE_TIME)
         eased = t * t * (3.0 - 2.0 * t)
         boss.x = self.final_from_x
-        boss.float_offset = PHASE3_FLOAT_HEIGHT * eased
+        boss.float_offset = FINAL_FLOAT_HEIGHT * eased
         boss.walking = False
         if t < 1.0:
             return
-        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        boss.float_offset = FINAL_FLOAT_HEIGHT
         self._clear_attack()
         boss.play_attack("skill1")
         self._enter("final_move")
@@ -1619,7 +1627,7 @@ class BossPattern:
         t = min(1.0, self.time / PHASE3_MOVE_TIME)
         eased = t * t * (3.0 - 2.0 * t)
         boss.x = self.final_from_x + (PHASE3_CENTER_X - self.final_from_x) * eased
-        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        boss.float_offset = FINAL_FLOAT_HEIGHT
         boss.walking = False
         if t < 1.0:
             return
@@ -1693,7 +1701,7 @@ class BossPattern:
         boss = self.boss
         self.game.camera_follow = "boss"
         self._clamp_girl_to_screen()
-        boss.float_offset = PHASE3_FLOAT_HEIGHT
+        boss.float_offset = FINAL_FLOAT_HEIGHT
         boss.x = PHASE3_CENTER_X
         boss.walking = False
         if boss.attack_t is None:
@@ -1708,6 +1716,8 @@ class BossPattern:
                 self._spawn_tracking_laser()
                 first_x = self.lasers[-1]["origin"][0]
                 self._spawn_tracking_laser(play_sound=False, avoid_x=first_x)
+                # 두 발이 동시에 발사되어도 자해 총량은 5로 유지한다.
+                self.lasers[-1]["self_damage"] = 0
             else:
                 self._spawn_tracking_laser()
 
