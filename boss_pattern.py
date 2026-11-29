@@ -121,6 +121,9 @@ FINAL_LASER_SELF_DAMAGE = 5  # 레이저를 한 번 발사할 때마다 보스 H
 FINAL_LASER_INTERVAL = 2.5  # 추적 레이저 발사 간격
 FINAL_LASER_WARN_TIME = 1.2  # 캐릭터 위치를 따라가는 경고 시간
 FINAL_LASER_ACTIVE_TIME = 0.8  # 발사 유지 시간
+FINAL_LASER_LOCK_BEFORE = 1.0  # 발사 1초 전부터 위치 고정
+FINAL_LASER_HIT_RADIUS = 38.0  # 대각선 레이저 피격 반경
+FINAL_LASER_WARN_THICKNESS = 18.0  # 경고선 두께
 FINAL_STATES = ("final_rise", "final_move", "final_lasers")
 
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
@@ -1104,10 +1107,16 @@ class BossPattern:
             warn = laser.get("warn", LASER_WARN_TIME)
             active = laser.get("active", LASER_ACTIVE_TIME)
 
-            # 최종 결전 레이저는 경고 동안 캐릭터 높이를 실시간으로 추적하고,
-            # 발사 순간 그 높이로 고정된다.
-            if laser.get("tracking") and laser["t"] < warn:
-                laser["y"] = girl.y
+            # 최종 결전 레이저는 발사 1초 전까지 캐릭터를 실시간으로 추적하고,
+            # 그 뒤에는 상단 시작점과 도착점을 모두 고정한다.
+            if laser.get("tracking"):
+                if not laser.get("locked") \
+                        and laser["t"] < warn - FINAL_LASER_LOCK_BEFORE:
+                    laser["target"] = (
+                        girl.focus_x(), girl.y + girl.HITBOX_H * 0.5)
+                    laser["y"] = girl.y
+                else:
+                    laser["locked"] = True
 
             laser["t"] += dt
             if laser["t"] >= warn and laser.get("self_damage") \
@@ -1125,8 +1134,10 @@ class BossPattern:
             alive.append(laser)
             if laser["t"] < warn or laser["hit"]:
                 continue
-            # 그 높이에 서 있는 캐릭터만 맞는다.
-            if abs(girl.y - laser["y"]) <= LASER_HIT_HEIGHT:
+            # 추적 레이저는 대각선 선분과의 거리로, 기존 레이저는 높이로 판정한다.
+            hits = (self._laser_hits_girl(laser) if laser.get("tracking")
+                    else abs(girl.y - laser["y"]) <= LASER_HIT_HEIGHT)
+            if hits:
                 if girl.take_hit(laser["y"]):
                     # QTE 실패(시간 초과) 발사는 피격 모션 후 즉사한다.
                     if self.qte_lethal and self.state == "qte_fire":
@@ -1559,19 +1570,54 @@ class BossPattern:
         self._enter("final_lasers")
 
     def _spawn_tracking_laser(self):
-        """캐릭터의 현재 높이를 추적하는 레이저를 예고한 뒤 발사한다."""
+        """상단 가장자리의 무작위 지점에서 캐릭터를 향하는 레이저를 예고한다."""
+        girl = self.game.girl
+        target = (girl.focus_x(), girl.y + girl.HITBOX_H * 0.5)
+        origin_x = self.game.camera + random.uniform(
+            SCREEN_MARGIN, SCREEN_WIDTH - SCREEN_MARGIN)
         self.lasers.append({
             "t": 0.0,
-            "y": self.game.girl.y,
+            "y": girl.y,
             "hit": False,
             "warn": FINAL_LASER_WARN_TIME,
             "active": FINAL_LASER_ACTIVE_TIME,
             "tracking": True,
             "self_damage": FINAL_LASER_SELF_DAMAGE,
             "damage_done": False,
+            "origin": (origin_x, float(SCREEN_HEIGHT)),
+            "target": target,
+            "locked": False,
         })
         self.final_laser_shots += 1
         self.game.sfx.play("skill_sound.mp3", 0.4)
+
+    def _tracked_laser_end(self, laser):
+        """시작점에서 목표 방향으로 화면 가로 길이만큼 떨어진 끝점을 돌려준다."""
+        ox, oy = laser["origin"]
+        tx, ty = laser["target"]
+        dx, dy = tx - ox, ty - oy
+        length = math.hypot(dx, dy)
+        if length <= 0.0:
+            return (ox + SCREEN_WIDTH, oy)
+        return (ox + dx / length * SCREEN_WIDTH,
+                oy + dy / length * SCREEN_WIDTH)
+
+    def _laser_hits_girl(self, laser):
+        """고정 길이 대각선 레이저의 선분과 캐릭터 중심 사이 거리로 판정한다."""
+        girl = self.game.girl
+        px = girl.focus_x()
+        py = girl.y + girl.HITBOX_H * 0.5
+        ox, oy = laser["origin"]
+        ex, ey = self._tracked_laser_end(laser)
+        dx, dy = ex - ox, ey - oy
+        length_sq = dx * dx + dy * dy
+        if length_sq <= 0.0:
+            return math.hypot(px - ox, py - oy) <= FINAL_LASER_HIT_RADIUS
+        ratio = ((px - ox) * dx + (py - oy) * dy) / length_sq
+        ratio = max(0.0, min(1.0, ratio))
+        cx = ox + dx * ratio
+        cy = oy + dy * ratio
+        return math.hypot(px - cx, py - cy) <= FINAL_LASER_HIT_RADIUS
 
     def _state_final_lasers(self, dt):
         """중앙에서 캐릭터를 추적하는 레이저를 쏘며 스스로 HP를 소모한다."""
@@ -1865,13 +1911,76 @@ class BossPattern:
     # ------------------------------------------------------------------
     # 그리기
     # ------------------------------------------------------------------
+    def _tracking_laser_screen_points(self, laser, camera_x, shake_x):
+        """추적 레이저의 상단 시작점과 고정 길이 끝점을 화면 좌표로 바꾼다."""
+        ox, oy = laser["origin"]
+        ex, ey = self._tracked_laser_end(laser)
+        return (ox - camera_x + shake_x, oy,
+                ex - camera_x + shake_x, ey)
+
+    def _draw_tracking_laser(self, laser, camera_x, shake_x):
+        """상단 가장자리에서 화면 가로 길이만큼 이어지는 대각선 레이저를 그린다."""
+        global _laser_sheet
+        ox, oy, tx, ty = self._tracking_laser_screen_points(
+            laser, camera_x, shake_x)
+        dx, dy = tx - ox, ty - oy
+        length = max(1.0, math.hypot(dx, dy))
+        nx, ny = -dy / length, dx / length  # 선분에 수직인 방향
+        t = laser["t"]
+        warn = laser.get("warn", LASER_WARN_TIME)
+        active = laser.get("active", LASER_ACTIVE_TIME)
+
+        if t < warn:
+            # 얇은 선 여러 겹으로 깜빡이는 대각선 경고를 만든다.
+            alpha = 110 if int(t * 8) % 2 == 0 else 55
+            steps = 6
+            for i in range(-steps, steps + 1):
+                offset = i * FINAL_LASER_WARN_THICKNESS / (steps * 2)
+                pico2d.draw_line(ox + nx * offset, oy + ny * offset,
+                                 tx + nx * offset, ty + ny * offset,
+                                 *LASER_WARN_COLOR, alpha)
+            pico2d.draw_circle(ox, oy, 7, *LASER_WARN_COLOR, alpha,
+                               filled=True)
+            return
+
+        active_t = t - warn
+        if active_t < 0.0 or active_t >= active:
+            return
+        if _laser_sheet is None:
+            _laser_sheet = pico2d.load_image(LASER_SPRITE_FILE)
+
+        frame = self._laser_frame(active_t, LASER_ACTIVE_TIME / active)
+        col, row = frame % LASER_COLS, frame // LASER_COLS
+        left = int(round(col * _laser_sheet.w / LASER_COLS))
+        right = int(round((col + 1) * _laser_sheet.w / LASER_COLS))
+        top = int(round(row * _laser_sheet.h / LASER_ROWS))
+        bottom = int(round((row + 1) * _laser_sheet.h / LASER_ROWS))
+        cell_w, cell_h = right - left, bottom - top
+        right_offset = max(1, LASER_FRAME_RIGHT_OFFSETS[frame])
+        draw_width = length * cell_w / right_offset
+        scale_x = draw_width / cell_w
+        scale_y = LASER_CELL_DRAW_HEIGHT / cell_h
+
+        # 시트의 오른쪽 끝이 상단 시작점에 오도록 회전 방향을 맞춘다.
+        angle = math.atan2(oy - ty, ox - tx)
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        local_x = (right_offset - cell_w * 0.5) * scale_x
+        local_y = (LASER_FRAME_CENTERS[frame] - cell_h * 0.5) * scale_y
+        center_x = ox - (local_x * cos_a - local_y * sin_a)
+        center_y = oy - (local_x * sin_a + local_y * cos_a)
+        _laser_sheet.clip_composite_draw(
+            left, _laser_sheet.h - bottom, cell_w, cell_h, angle, "",
+            center_x, center_y, draw_width, LASER_CELL_DRAW_HEIGHT)
+
     def draw_lasers(self, camera_x, shake_x):
         """레이저는 항상 보스보다 아래 레이어에 그린다."""
-        global _laser_sheet
         # 일어나기/상승/배치 연출 중에는 경고를 보여주지 않는다.
         if self.state in ("qte_stand", "qte_float", "qte_place"):
             return
         for laser in self.lasers:
+            if laser.get("tracking"):
+                self._draw_tracking_laser(laser, camera_x, shake_x)
+                continue
             # 경고와 레이저 그림 모두 같은 시각적 높이에 둔다.
             # 피격 판정은 laser["y"] 그대로 사용한다.
             draw_y = laser["y"] + LASER_DRAW_Y_OFFSET
