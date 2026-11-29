@@ -2267,6 +2267,7 @@ class BossPattern:
 
     def draw_lasers(self, camera_x, shake_x):
         """레이저는 항상 보스보다 아래 레이어에 그린다."""
+        global _laser_sheet
         # 일어나기/상승/배치 연출 중에는 경고를 보여주지 않는다.
         if self.state in ("qte_stand", "qte_float", "qte_place"):
             return
