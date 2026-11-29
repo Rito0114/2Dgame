@@ -1,6 +1,6 @@
-"""하늘에서 떨어지는 폭탄 (스테이지 2 전용).
+"""하늘에서 떨어지는 폭탄 / 3페이즈 기믹 미사일.
 
-- 폭탄은 sprites/object/bomb.png 로 그리며, 일정한 속도로 떨어져 지면에 닿는다.
+- 폭탄과 미사일은 sprites/object/bomb.png 로 그리며, 일정한 속도로 떨어져 지면에 닿는다.
 - 지면에 닿기 3초 전부터 닿을 지점에 빨간 타원으로 피격 지점을 표시한다.
 - 닿기 1.5초 전부터는 타원이 깜빡인다.
 - 닿는 순간 그 타원 안에 있던 주인공은 피해를 입는다.
@@ -15,6 +15,7 @@ import pico2d
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BOMB_FILE = os.path.join(BASE_DIR, "sprites", "object", "bomb.png")
 BOMB_SCALE = 0.12  # 원본 1024x1536 을 화면 크기로 줄이는 배율
+MISSILE_SCALE = 0.10  # 3페이즈 기믹 미사일. 같은 폭탄 그림을 조금 작게 그린다.
 # 보스가 던지는 수류탄. 스테이지2 폭탄(bomb.png) 대신 이 그림을 쓴다.
 GRENADE_FILE = os.path.join(BASE_DIR, "sprites", "object", "grenade.png")
 GRENADE_SCALE = 0.08
@@ -136,8 +137,9 @@ class Bomb:
             self._draw_grenade(camera_x, shake_x)
             return
         image = _bomb_image()
-        w = image.w * BOMB_SCALE
-        h = image.h * BOMB_SCALE
+        scale = MISSILE_SCALE if self.image_kind == "missile" else BOMB_SCALE
+        w = image.w * scale
+        h = image.h * scale
         cx = self.x - camera_x + shake_x
         # 그림의 아래쪽 끝(뾰족한 부분)이 폭탄의 y 에 오도록 한다.
         cy = self.y() + h * 0.5

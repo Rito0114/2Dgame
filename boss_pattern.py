@@ -112,6 +112,8 @@ PHASE3_BARRAGE_TIME = 40.0  # 탄막 지속 시간
 PHASE3_COLLAPSE_TIME = 1.4  # 탄막 종료 후 바닥으로 내려오는 시간
 PHASE3_DOWN_TIME = 6.0  # 쓰러진 뒤 다시 일어나기까지의 시간
 PHASE3_GIMMICK_HP = 1  # 3페이즈 체력 하한에서 최종 기믹 대사 발동
+PHASE3_GIMMICK_REVIVE_DELAY = 1.0  # 대사 종료 후 다시 일어나기까지의 시간
+PHASE3_MISSILE_INTERVAL = 5.0  # 대사 후 탄막 중 미사일 낙하 간격
 PHASE3_CENTER_X = 800.0  # 스테이지 3 맵 중앙 (world_w 1600 / 2)
 
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
@@ -286,6 +288,8 @@ class BossPattern:
         self.final_story_shown = False  # 최종 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
         self.phase3_gimmick_started = False  # HP 1 도달 최종 기믹 대사 재생 여부
+        self.phase3_gimmick_revive_delay = 0.0  # 대사 후 1초 뒤 재기 타이머
+        self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL  # 미사일 낙하 타이머
         self.qte_place_from = None  # 상자 1층으로 옮기기 전 캐릭터 위치
         self.qte_place_phase = "run"  # run → jump: 달려간 뒤 점프해 올라간다
         self.qte_keys = []  # 이번 QTE 에서 입력할 Q/W/E/R 세 글자
@@ -670,8 +674,10 @@ class BossPattern:
             self._begin_phase3()
 
     def on_phase3_gimmick_story_finished(self):
-        """HP 1 대사가 끝나면 남은 탄막을 초기화하고 다시 시작한다."""
+        """HP 1 대사가 끝나면 1초 뒤 재기하고 미사일 탄막을 시작한다."""
         self.phase3_gimmick_started = True
+        self.phase3_gimmick_revive_delay = PHASE3_GIMMICK_REVIVE_DELAY
+        self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
         self._reset_phase3_barrage()
 
     def _finish_rock_stun(self):
@@ -774,6 +780,8 @@ class BossPattern:
         self.final_story_shown = False
         self.qte_done = False
         self.phase3_gimmick_started = False
+        self.phase3_gimmick_revive_delay = 0.0
+        self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
         self.qte_place_from = None
         self.qte_place_phase = "run"
         self.qte_keys = []
@@ -1107,6 +1115,8 @@ class BossPattern:
         self.gimmick_done = True
         self.qte_done = True
         self.phase3_gimmick_started = False
+        self.phase3_gimmick_revive_delay = 0.0
+        self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
         self.final_story_pending = False
 
         boss.alive = True
@@ -1169,6 +1179,19 @@ class BossPattern:
                     orbit={"cx": cx, "cy": cy, "rx": rx, "ry": ry,
                            "omega": omega, "phase": phase}))
 
+    def _spawn_phase3_missile(self):
+        """대사 후 탄막에서 화면 안의 무작위 지점으로 미사일을 떨어뜨린다."""
+        field = self.game.bombs
+        x = field._random_x(self.game.camera)
+        if x is None:
+            x = random.uniform(self.game.camera + SCREEN_MARGIN,
+                               self.game.camera + SCREEN_WIDTH - SCREEN_MARGIN)
+        missile = Bomb(x, field.ground_y, field.sky_y, image_kind="missile")
+        missile.boss_pattern = True  # 일반 폭탄 피격 처리를 건너뛴다.
+        missile.missile = True
+        field.bombs.append(missile)
+        self.game.sfx.play("bomb_sound.mp3", 0.35)
+
     def _update_energy_balls(self, dt):
         """에너지 볼을 이동시키고 캐릭터와 피격 판정을 한다."""
         girl = self.game.girl
@@ -1202,6 +1225,7 @@ class BossPattern:
         self.energy_timers = {"spiral": 0.0, "ring": 0.0}
         self.energy_angle = 0.0
         self.orbit_spawned = False
+        self.phase3_missile_timer = PHASE3_MISSILE_INTERVAL
 
     def _state_phase3_rise(self, dt):
         """먼저 제자리에서 Rising 애니메이션으로 공중까지 떠오른다."""
@@ -1254,6 +1278,13 @@ class BossPattern:
         self._update_energy_balls(dt)
         timers = self.energy_timers
 
+        # 대사를 끝낸 뒤에만 5초 간격으로 미사일이 무작위 지점에 떨어진다.
+        if self.phase3_gimmick_started:
+            self.phase3_missile_timer -= dt
+            if self.phase3_missile_timer <= 0.0:
+                self.phase3_missile_timer += PHASE3_MISSILE_INTERVAL
+                self._spawn_phase3_missile()
+
         # 천천히 회전하는 3방 나선. 발사 간격이 넓어 틈으로 피할 수 있다.
         timers["spiral"] += dt
         while timers["spiral"] >= ENERGY_SPIRAL_INTERVAL:
@@ -1305,6 +1336,13 @@ class BossPattern:
         self.game.camera_follow = "boss"
         self._clamp_girl_to_screen()
         self.boss.walking = False
+        if self.phase3_gimmick_revive_delay > 0.0:
+            # 최종 대사가 끝나면 남은 쓰러짐 시간 대신 1초 뒤에 일어난다.
+            self.phase3_gimmick_revive_delay = max(
+                0.0, self.phase3_gimmick_revive_delay - dt)
+            if self.phase3_gimmick_revive_delay == 0.0:
+                self._begin_phase3_revive()
+            return
         if self.time >= PHASE3_DOWN_TIME:
             self._begin_phase3_revive()
 
