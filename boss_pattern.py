@@ -127,6 +127,12 @@ FINAL_LASER_ACTIVE_TIME = 0.8  # 발사 유지 시간
 FINAL_LASER_LOCK_BEFORE = 1.0  # 발사 1초 전부터 위치 고정
 FINAL_LASER_HIT_RADIUS = 38.0  # 대각선 레이저 피격 반경
 FINAL_LASER_WARN_THICKNESS = 18.0  # 경고선 두께
+FINAL_MISSILE_INTERVAL = 4.0  # 최종 결전 미사일 낙하 간격
+FINAL_GRENADE_INTERVAL = 10.0  # 최종 결전 수류탄 5발 간격
+FINAL_ENERGY_INTERVAL = 3.0  # 최종 결전 조준 에너지 볼 간격
+FINAL_ENERGY_COUNT = 3  # 한 번에 발사하는 조준 에너지 볼 수
+FINAL_ENERGY_SPREAD = math.radians(9.0)  # 조준 에너지 볼 부채꼴 간격
+FINAL_ENERGY_SPEED = 260.0  # 조준 에너지 볼 속도
 FINAL_STATES = ("final_rise", "final_move", "final_lasers")
 
 # energy_ball.png: 1536x1024, 5열 x 2행(총 10프레임). 각 프레임의 알파 덩어리를
@@ -305,6 +311,9 @@ class BossPattern:
         self.final_hp60_story_pending = False  # HP 60 도달 후 1초 대기 중인지
         self.final_hp60_story_delay = 0.0  # HP 60 대사까지 남은 시간
         self.final_double_lasers = False  # HP 60 대사 이후 2발 동시 발사
+        self.final_missile_timer = FINAL_MISSILE_INTERVAL  # 최종 결전 미사일 타이머
+        self.final_grenade_timer = FINAL_GRENADE_INTERVAL  # 최종 결전 수류탄 타이머
+        self.final_energy_timer = FINAL_ENERGY_INTERVAL  # 최종 결전 에너지 볼 타이머
         self.final_story_pending = False  # 최종 기믹 QTE 성공 후 쓰러졌는지
         self.final_story_shown = False  # 최종 대사 재생 여부
         self.qte_done = False  # HP 34 미만 QTE 를 한 번만 실행한다
@@ -560,6 +569,9 @@ class BossPattern:
         if self.update_final_hp60_story_delay(dt):
             return
 
+        # 최종 결전 내내 미사일/수류탄/조준 에너지 볼을 계속 쏟아붓는다.
+        self._update_final_gimmicks(dt)
+
         # HP 67 이하 감지는 한 번만 진입한다.
         if not self.gimmick_done and self.state not in AIM_STATES \
                 and boss.hp <= GIMMICK_HP:
@@ -755,6 +767,9 @@ class BossPattern:
         self.final_hp60_story_pending = False
         self.final_hp60_story_delay = 0.0
         self.final_double_lasers = False
+        self.final_missile_timer = FINAL_MISSILE_INTERVAL
+        self.final_grenade_timer = FINAL_GRENADE_INTERVAL
+        self.final_energy_timer = FINAL_ENERGY_INTERVAL
         # 최종 결전은 일반 보스전의 기믹/QTE/HP1 대사를 이미 끝낸 상태다.
         self.gimmick_done = True
         self.qte_done = True
@@ -909,6 +924,9 @@ class BossPattern:
         self.final_hp60_story_pending = False
         self.final_hp60_story_delay = 0.0
         self.final_double_lasers = False
+        self.final_missile_timer = FINAL_MISSILE_INTERVAL
+        self.final_grenade_timer = FINAL_GRENADE_INTERVAL
+        self.final_energy_timer = FINAL_ENERGY_INTERVAL
         self.qte_done = False
         self.phase3_gimmick_started = False
         self.phase3_gimmick_revive_delay = 0.0
@@ -1695,6 +1713,42 @@ class BossPattern:
         cx = ox + dx * ratio
         cy = oy + dy * ratio
         return math.hypot(px - cx, py - cy) <= FINAL_LASER_HIT_RADIUS
+
+    def _spawn_final_aimed_energy(self):
+        """최종 결전에서 캐릭터를 향해 에너지 볼 3개를 부채꼴로 발사한다."""
+        boss = self.boss
+        girl = self.game.girl
+        sx = boss.x
+        sy = boss.y + boss.float_offset + 100.0
+        tx = girl.focus_x()
+        ty = girl.y + girl.HITBOX_H * 0.5
+        base = math.atan2(ty - sy, tx - sx)
+        for i in range(FINAL_ENERGY_COUNT):
+            offset = (i - (FINAL_ENERGY_COUNT - 1) * 0.5) * FINAL_ENERGY_SPREAD
+            self._spawn_energy(base + offset, FINAL_ENERGY_SPEED,
+                               phase=0.08 * i)
+
+    def _update_final_gimmicks(self, dt):
+        """최종 결전 내내 미사일/수류탄/조준 에너지 볼을 주기적으로 생성한다."""
+        if self.state not in FINAL_STATES:
+            return
+        self._update_energy_balls(dt)
+
+        self.final_missile_timer -= dt
+        while self.final_missile_timer <= 0.0:
+            self.final_missile_timer += FINAL_MISSILE_INTERVAL
+            self._spawn_phase3_missile()
+
+        self.final_grenade_timer -= dt
+        while self.final_grenade_timer <= 0.0:
+            self.final_grenade_timer += FINAL_GRENADE_INTERVAL
+            self.volley_shaken = False
+            self._throw(VOLLEY_BOMBS)
+
+        self.final_energy_timer -= dt
+        while self.final_energy_timer <= 0.0:
+            self.final_energy_timer += FINAL_ENERGY_INTERVAL
+            self._spawn_final_aimed_energy()
 
     def _state_final_lasers(self, dt):
         """추적 레이저로 스스로 HP를 소모한다. HP 60 대사 이후에는 두 발씩 쏜다."""
