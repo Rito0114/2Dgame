@@ -1564,6 +1564,8 @@ class Game:
         """HP 1 도달: 보스가 가진 것을 전부 쏟아부으기 직전 대사를 재생한다."""
         if self.state != "play":
             return
+        # QTE와 마찬가지로 기믹 시작 시 체력을 최대치로 회복한다.
+        self.girl.hp = self.girl.MAX_HP
         first = self.story.reset("3_gimmick")
         self.state = "cutscene"
         self._apply_story_effect(first)
