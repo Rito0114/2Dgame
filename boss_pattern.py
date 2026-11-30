@@ -61,6 +61,8 @@ VOLLEY_GAP = 1.6
 AIM_TRACK_TIME = 2.0
 AIM_LOCK_BEFORE = 1.0
 GRENADE_SHAKE = 18.0  # 수류탄 폭발 시 화면 흔들림 진폭
+GIMMICK_STATES = ("gimmick_start", "grenade", "aimed_grenade",
+                  "rock_stun", "rock_stun_down")
 ROCK_FALL_TIME = 0.6
 ROCK_STUN_TIME = 5.0
 PHASE2_STORY_DELAY = 1.0  # 낙석으로 쓰러진 뒤 대사가 나오기까지의 시간
@@ -443,6 +445,10 @@ class BossPattern:
     def _enter(self, state):
         self.state = state
         self.time = 0.0
+
+    def is_gimmick_active(self):
+        """HP 66 기믹(수류탄~낙석) 진행 중인지."""
+        return self.state in GIMMICK_STATES
 
     def _clear_attack(self):
         self.boss.attack_t = None

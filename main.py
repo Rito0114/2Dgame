@@ -2624,6 +2624,14 @@ class Game:
     # ------------------------------------------------------------------
     # 그리기
     # ------------------------------------------------------------------
+    def _update_pillar_red(self):
+        scenery = getattr(self.world, "scenery", None)
+        if scenery is None:
+            return
+        active = (self.boss_pattern is not None
+                  and self.boss_pattern.is_gimmick_active())
+        scenery.set_red_gimmick(active, self.time)
+
     def draw(self):
         self.shake_x = random.uniform(-self.shake, self.shake) * 0.6
 
@@ -2643,6 +2651,7 @@ class Game:
             self._draw_loading()
             return
 
+        self._update_pillar_red()
         self.world.draw_background(self.camera, self.time, self.shake_x)
 
         if (self.state == "title"

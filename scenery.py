@@ -7,6 +7,7 @@
 기둥은 가장 위쪽이 화면 위로 넘어가도록 크기를 맞춘다.
 """
 
+import ctypes
 import os
 
 import pico2d
@@ -29,6 +30,11 @@ PILLAR_CONTENT_W = (PILLAR_BOX[2] - PILLAR_BOX[0]) * PILLAR_SCALE
 PILLAR_CONTENT_HALF = PILLAR_CONTENT_W * 0.5
 WALL_RIGHT_MARGIN = 100  # 맵 오른쪽 끝에서 벽 중심까지의 거리
 
+# HP 66 기믹 중 기둥을 살짝 붉게 만드는 색상 변조.
+PILLAR_RED_PERIOD = 1.0  # 빨강 0.5초 + 원래 색 0.5초
+PILLAR_RED_ON_TIME = 0.5
+PILLAR_RED_MOD = (255, 170, 170)
+
 
 class BossScenery:
     """보스 스테이지 전용 배경 장식 그리기."""
@@ -37,6 +43,8 @@ class BossScenery:
         self.world_w = world_w
         self.ground_y = ground_y
         self.hidden_pillars = set()  # 상자 뒤에 가려진 기둥 번호
+        self.red_gimmick = False
+        self.red_time = 0.0
         self._wall = None
         self._pillar = None
 
@@ -58,6 +66,11 @@ class BossScenery:
         if index == 0:
             return PILLAR_END_MARGIN
         return self.world_w - PILLAR_END_MARGIN
+
+    def set_red_gimmick(self, active, time):
+        """기둥 빨강 점멸을 켜거나 끈다."""
+        self.red_gimmick = bool(active)
+        self.red_time = time
 
     def hide_pillars_behind(self, furniture):
         """상자('high')가 앞에 놓인 기둥은 그리지 않고 판정에서도 제외한다."""
@@ -83,11 +96,25 @@ class BossScenery:
         self._draw(art, self.wall, self.world_w - WALL_RIGHT_MARGIN,
                    BROKEN_WALL_SCALE, WALL_BOX, camera_x, shake_x)
 
-        for i in range(PILLAR_COUNT):
-            if i in self.hidden_pillars:
-                continue
-            self._draw(art, self.pillar, self.pillar_x(i),
-                       PILLAR_SCALE, PILLAR_BOX, camera_x, shake_x)
+        red = self.red_gimmick and (
+            self.red_time % PILLAR_RED_PERIOD < PILLAR_RED_ON_TIME)
+        texture = self.pillar.texture if red else None
+        if red:
+            saved = (ctypes.c_ubyte(), ctypes.c_ubyte(), ctypes.c_ubyte())
+            pico2d.SDL_GetTextureColorMod(
+                texture, ctypes.byref(saved[0]), ctypes.byref(saved[1]),
+                ctypes.byref(saved[2]))
+            pico2d.SDL_SetTextureColorMod(texture, *PILLAR_RED_MOD)
+        try:
+            for i in range(PILLAR_COUNT):
+                if i in self.hidden_pillars:
+                    continue
+                self._draw(art, self.pillar, self.pillar_x(i),
+                           PILLAR_SCALE, PILLAR_BOX, camera_x, shake_x)
+        finally:
+            if red:
+                pico2d.SDL_SetTextureColorMod(
+                    texture, saved[0].value, saved[1].value, saved[2].value)
 
     def _draw(self, art, image, world_x, scale, box, camera_x, shake_x):
         """그림의 가운데를 world_x, 실제 아래쪽을 ground_y 에 맞춰 그린다."""
