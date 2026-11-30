@@ -58,8 +58,9 @@ PAUSE_ITEM_LABELS = {"resume": "계속하기", "options": "옵션",
                      "quit": "게임 종료"}
 PAUSE_ROW_TOP = 110  # 패널 중앙 기준 첫 항목 y
 PAUSE_ROW_GAP = 64  # 항목 세로 간격
-TITLE_ITEMS = ("new", "continue")
-TITLE_ITEM_LABELS = {"new": "새 게임", "continue": "이어서 하기"}
+TITLE_ITEMS = ("new", "continue", "quit")
+TITLE_ITEM_LABELS = {"new": "새 게임", "continue": "이어서 하기",
+                     "quit": "게임 종료"}
 SAVE_ACTIONS = ("save", "load", "delete")
 SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
 LOADING_TIME = 1.0  # 스테이지 전환 전 가짜 로딩 화면 최소 대기 시간
@@ -1104,6 +1105,7 @@ class Game:
         self.menu_index = 0
         self.options_index = 0
         self.title_index = 0
+        self.quit_requested = False
         self.save_prev_state = "paused"  # 세이브 팝업을 연 곳(일시정지/타이틀)
         self.save_index = 0
         self.save_action = 0
@@ -1255,10 +1257,13 @@ class Game:
 
     def start_title_choice(self):
         """메인 화면에서 선택한 항목을 실행한다."""
-        if TITLE_ITEMS[self.title_index] == "new":
+        choice = TITLE_ITEMS[self.title_index]
+        if choice == "new":
             self.new_game()
-        else:
+        elif choice == "continue":
             self.open_save_menu()
+        else:
+            self.quit_requested = True
 
     def restart_boss_phase(self):
         """사망 후 마지막으로 도달한 보스 페이즈부터 다시 시작한다."""
@@ -1969,7 +1974,7 @@ class Game:
             if idx is not None:
                 self.title_index = idx
                 self.start_title_choice()
-            return True
+            return not self.quit_requested
         if self.state == "boss_entry":
             self.skip_boss_entry()
             return True
@@ -3519,6 +3524,8 @@ def main():
                         game.title_index = (game.title_index + 1) % len(TITLE_ITEMS)
                     elif ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN):
                         game.start_title_choice()
+                        if game.quit_requested:
+                            running = False
                     elif ev.key == sdl2.SDLK_r:
                         game.new_game()
             elif ev.type == sdl2.SDL_KEYUP:

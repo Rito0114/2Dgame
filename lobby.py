@@ -15,7 +15,7 @@ LOGO_CENTER_Y = 460  # 로고를 위로 올려 아래 메뉴 공간을 확보한
 # 시작 메뉴는 로고 아래(로고 하단 약 271px)에 배치한다.
 TITLE_MENU_TOP_Y = 220  # 첫 번째 항목('새 게임')의 y
 TITLE_MENU_GAP = 58  # 항목 간격
-TITLE_HINT_Y = 118  # 안내 문구 y
+TITLE_HINT_Y = 62  # 안내 문구 y (세 번째 메뉴 아래)
 
 
 class Lobby:
@@ -68,7 +68,7 @@ class Lobby:
         a.blit(logo, center_x, LOGO_CENTER_Y, LOGO_WIDTH, logo_height)
 
         # 시작 메뉴: 새 게임 / 이어서 하기
-        labels = ("새 게임", "이어서 하기")
+        labels = ("새 게임", "이어서 하기", "게임 종료")
         for i, label in enumerate(labels):
             y = TITLE_MENU_TOP_Y - i * TITLE_MENU_GAP
             selected = i == game.title_index
