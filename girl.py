@@ -316,6 +316,8 @@ class Girl:
         self.attack_timer = self.ATTACK_TIME
         self.attack_elapsed = 0.0
         self.attack_id += 1
+        # 연속공격에서 펀치를 다시 낼 때 때리기 애니메이션도 처음부터 다시 돈다.
+        self.anim_time = 0.0
 
     def request_dash(self):
         """대쉬를 시작하면 True 를 돌려준다."""
