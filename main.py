@@ -52,7 +52,10 @@ FLOAT_DROP = 60
 # 캐릭터와 땅 위의 적이 서는 높이. 도로 그림은 GROUND 에 그대로 둔다.
 STAND_Y = GROUND - FLOAT_DROP
 FPS = 60
-PAUSE_ITEMS = ("resume", "options", "save", "quit")
+PAUSE_ITEMS = ("resume", "options", "save", "main_menu", "quit")
+PAUSE_ITEM_LABELS = {"resume": "계속하기", "options": "옵션",
+                     "save": "세이브", "main_menu": "메인 화면",
+                     "quit": "게임 종료"}
 PAUSE_ROW_TOP = 110  # 패널 중앙 기준 첫 항목 y
 PAUSE_ROW_GAP = 64  # 항목 세로 간격
 TITLE_ITEMS = ("new", "continue")
@@ -1748,6 +1751,21 @@ class Game:
             self.bgm.resume()
             pico2d.hide_cursor()
 
+    def return_to_title(self):
+        """일시정지 메뉴의 '메인 화면': 진행 상황을 버리고 타이틀로 돌아간다."""
+        if self.state != "paused":
+            return
+        self.bgm.stop()
+        self.state = "title"
+        self.title_index = 0
+        self.menu_index = 0
+        self.dev_prev_state = None
+        self.save_prev_state = "title"
+        self.girl.clear_keys()
+        self.girl.set_input_lock(False)
+        self.girl.event_invincible = False
+        pico2d.show_cursor()
+
     def open_options(self):
         """일시정지 메뉴의 옵션 화면으로 들어간다."""
         if self.state == "paused":
@@ -1960,6 +1978,8 @@ class Game:
                 self.open_options()
             elif choice == "save":
                 self.open_save_menu()
+            elif choice == "main_menu":
+                self.return_to_title()
             else:
                 return False
             return True
@@ -2974,14 +2994,12 @@ class Game:
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 150,
                               filled=True)
         cx, cy = WIDTH // 2, HEIGHT // 2
-        # 항목이 4개라 패널을 세로로 늘리고, 힌트와 마지막 항목 사이도 띄운다.
-        pico2d.draw_rectangle(cx - 240, cy - 230, cx + 240, cy + 230,
+        # 항목이 5개라 패널을 세로로 늘리고, 힌트와 마지막 항목 사이도 띄운다.
+        pico2d.draw_rectangle(cx - 240, cy - 250, cx + 240, cy + 230,
                               20, 26, 52, 235, filled=True)
-        pico2d.draw_rectangle(cx - 240, cy - 230, cx + 240, cy + 230,
+        pico2d.draw_rectangle(cx - 240, cy - 250, cx + 240, cy + 230,
                               120, 220, 210, 200)
         self.text.draw(44, cx, cy + 182, "PAUSED", (235, 240, 255), "center")
-        labels = {"resume": "계속하기", "options": "옵션",
-                  "save": "세이브", "quit": "게임 종료"}
         for i, item in enumerate(PAUSE_ITEMS):
             selected = i == self.menu_index
             color = (255, 236, 190) if selected else (150, 160, 190)
@@ -2990,7 +3008,7 @@ class Game:
             # 라벨이 좌우로 흔들리지 않게 한다.
             self.text.draw(28, cx - 150, y, ">" if selected else "",
                            color, "center", shadow=None)
-            self.text.draw(28, cx, y, labels[item], color, "center")
+            self.text.draw(28, cx, y, PAUSE_ITEM_LABELS[item], color, "center")
         self.text.draw(16, cx, cy - 180,
                        "UP / DOWN 선택   ENTER/클릭 확인   ESC 닫기",
                        (120, 136, 172), "center", shadow=None)
@@ -3433,6 +3451,8 @@ def main():
                             game.open_options()
                         elif choice == "save":
                             game.open_save_menu()
+                        elif choice == "main_menu":
+                            game.return_to_title()
                         else:
                             running = False
                 elif game.state == "skill_unlock":

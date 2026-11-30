@@ -191,6 +191,11 @@ class Bgm:
         if self.ok:
             mix.Mix_PauseMusic()
 
+    def stop(self):
+        """배경음악을 완전히 멈추고 곡 정보를 지운다(메인 화면 복귀)."""
+        if self.ok:
+            self._free()
+
     def resume(self):
         if self.ok:
             mix.Mix_ResumeMusic()
