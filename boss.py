@@ -36,8 +36,9 @@ FLASH_TIME = 0.14  # 맞았을 때 하얗게 번쩍이는 시간
 RISING_TIME = BOSS_SPRITES["rising"].duration
 IDLE_INTRO_TIME = 1.2  # 등장한 뒤 걷기 전까지 대기하는 시간
 HIT_TIME = BOSS_SPRITES["hit"].duration
-DEATH_TIME = (BOSS_SPRITES["retire"].duration
-              + BOSS_SPRITES["retire2"].duration + 0.4)
+RETIRE_DONE_TIME = (BOSS_SPRITES["retire"].duration
+                    + BOSS_SPRITES["retire2"].duration)
+DEATH_TIME = RETIRE_DONE_TIME + 0.4
 
 
 def phase_for_hp(hp):
@@ -86,6 +87,25 @@ class Boss:
         self.entry_target = 0.0  # 걸어와서 멈출 x
         self.entry_walking = False  # 화면 밖에서 걸어오는 중
         self.entry_idle = 0.0  # 걸어온 뒤 IDLE 로 멈춰 있는 남은 시간
+
+    # ------------------------------------------------------------------
+    # 세이브: 페이즈 진행과 전투에 필요한 값만 저장한다.
+    # ------------------------------------------------------------------
+    def __getstate__(self):
+        names = (
+            "x", "y", "left", "right", "hp", "alive", "vx", "facing",
+            "walking", "float_offset", "hovering", "rise_time",
+            "idle_time", "hit_time", "anim_time", "attack_t",
+            "attack_duration", "attack_index", "attack_hold", "death_time",
+            "flash", "hit_cooldown", "last_attack", "phase_state",
+            "hp_locked", "finishable", "stunned", "stun_sheet",
+            "current_attack", "entry_target", "entry_walking", "entry_idle",
+        )
+        return {name: getattr(self, name) for name in names}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
 
     @property
     def defeated(self):
@@ -247,7 +267,10 @@ class Boss:
             if self.death_time < retire.duration:
                 name, t = "retire", self.death_time
             else:
-                name, t = "retire2", self.death_time - retire.duration
+                # 마지막 쓰러진 프레임을 유지한다(이후 프레임이 처음으로 되돌아가지 않게).
+                name = "retire2"
+                t = min(self.death_time - retire.duration,
+                        BOSS_SPRITES["retire2"].duration - 0.01)
         elif self.stunned:
             name = self.stun_sheet or "hurt"
             t = min(self.anim_time, BOSS_SPRITES[name].duration - 0.01)

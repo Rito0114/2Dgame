@@ -255,6 +255,15 @@ class EnergyBall:
         # orbit: 보스 주위를 도는 볼용 좌표 설정. 주면 vx/vy 대신 궤도를 따른다.
         self.orbit = orbit
 
+    def __getstate__(self):
+        return {name: getattr(self, name)
+                for name in ("x", "y", "vx", "vy", "t", "life",
+                             "alive", "orbit")}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
+
     def update(self, dt):
         self.t += dt
         self.life -= dt
@@ -361,6 +370,69 @@ class BossPattern:
         self.orbit_spawned = False
         self.phase3_from_x = 0.0
         self._boss_bounds = (boss.left, boss.right)  # 3페이즈에서 넓힌 경계 복원용
+
+    # ------------------------------------------------------------------
+    # 세이브: 보스전 진행에 필요한 상태만 저장한다.
+    # 게임/보스 참조와 투사체 참조는 다시 만들므로 담지 않는다.
+    # ------------------------------------------------------------------
+    def __getstate__(self):
+        names = (
+            "state", "time", "melee_cooldown", "ranged_cooldown",
+            "downtime_timer", "ranged_volley", "ranged_queue",
+            "next_bullet_t", "last_shot_t", "_melee_hit_done",
+            "volley", "volley_shaken", "aim_pos", "aim_x",
+            "last_hit_handled", "rock", "move_target_x", "lasers",
+            "last_laser_combo", "laser_count", "laser_double_rounds",
+            "laser_fast_rounds", "laser_spawn_timer", "gimmick_done",
+            "phase2_story_shown", "final_hp60_story_shown",
+            "final_hp60_story_pending", "final_hp60_story_delay",
+            "final_double_lasers", "final_missile_timer",
+            "final_grenade_timer", "final_energy_timer",
+            "final_hp30_story_shown", "final_hp30_story_pending",
+            "final_hp30_story_delay", "final_vertical_lasers",
+            "final_vertical_laser_timer", "final_horizontal_lasers",
+            "final_horizontal_laser_timer", "final_story_pending",
+            "final_story_shown", "qte_done", "phase3_gimmick_started",
+            "phase3_gimmick_revive_delay", "phase3_missile_timer",
+            "final_from_x", "final_laser_timer", "final_laser_shots",
+            "qte_place_from", "qte_place_phase", "qte_keys", "qte_typed",
+            "qte_feedback", "qte_feedback_time", "qte_success",
+            "qte_lethal", "qte_kill_delay", "qte_hold_girl",
+            "qte_safe_y", "qte_offscreen_y", "energy_timers",
+            "energy_angle", "orbit_spawned", "phase3_from_x",
+        )
+        data = {name: getattr(self, name) for name in names}
+        data["energy_balls"] = [ball.__getstate__()
+                                for ball in self.energy_balls]
+        return data
+
+    def __setstate__(self, state):
+        state = dict(state)
+        balls = state.pop("energy_balls", ())
+        for name, value in state.items():
+            setattr(self, name, value)
+        self.energy_balls = []
+        for ball_state in balls:
+            ball = EnergyBall(ball_state["x"], ball_state["y"],
+                              ball_state["vx"], ball_state["vy"],
+                              ball_state["t"], ball_state["orbit"],
+                              ball_state["life"])
+            ball.__setstate__(ball_state)
+            self.energy_balls.append(ball)
+        # 살아 있는 투사체 참조는 세이브에 담지 않는다.
+        self.handled_bombs = set()
+        self.last_bomb = None
+        self.deadshot = None
+        if hasattr(self, "boss"):
+            self._boss_bounds = (self.boss.left, self.boss.right)
+        # 조준 수류탄은 투사체를 다시 만들 수 없으므로 기본 전투로 되돌린다.
+        if self.state == "aimed_grenade" and self.last_bomb is None:
+            self.gimmick_done = True
+            if hasattr(self, "boss"):
+                self.boss.hp_locked = False
+            self.aim_pos = None
+            self.state = "idle"
+            self.time = 0.0
 
     # ------------------------------------------------------------------
     # 공통 유틸
@@ -1930,24 +2002,26 @@ class BossPattern:
         self._update_lasers(dt, spawn=False)
 
     def _finish_final_duel(self):
-        """추적 레이저가 HP를 0으로 만들면 보스를 쓰러뜨리고 스테이지를 클리어한다."""
+        """추적 레이저가 HP를 0으로 만들면 낙하 클로즈업 연출을 시작한다."""
         boss = self.boss
         boss.hp = 0
         boss.alive = False
         boss.hp_locked = False
         boss.hovering = False
-        boss.float_offset = 0.0
-        boss.stunned = True
-        boss.stun_sheet = "retire2"
+        # 높이를 유지한 채 main.py 의 슬로모션 낙하 연출로 내려간다.
+        boss.death_time = 0.0
+        boss.stunned = False
+        boss.stun_sheet = None
         boss.anim_time = 0.0
         boss.walking = False
         self._clear_attack()
+        self._enter("final_fall")
         self.lasers = []
         self.energy_balls = []
         self.game.bullets.clear()
-        self.game.girl.set_input_lock(False)
-        self.game.camera_follow = "girl"
-        notify = getattr(self.game, "_boss_defeated", None)
+        self.game.girl.set_input_lock(True)
+        self.game.camera_follow = "boss"
+        notify = getattr(self.game, "begin_final_fall", None)
         if notify is not None:
             notify()
 

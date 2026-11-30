@@ -161,6 +161,8 @@ class Girl:
         # 개발자 메뉴 옵션(무적, 스킬 쿨타임 0초).
         self.dev_invincible = False
         self.dev_no_cooldown = False
+        # 연출 중 무적. 개발자 옵션과 달리 스테이지 시작/부활에서 초기화된다.
+        self.event_invincible = False
 
         # 이벤트(먼지/사운드용)
         self.just_jumped = False
@@ -177,6 +179,33 @@ class Girl:
         # 연출 중에는 플레이어 입력을 막는다. 위치/속도를 직접 바꾸는
         # 기믹(강제 이동)은 그대로 적용되도록 물리 자체는 유지한다.
         self.input_locked = False
+
+    # ------------------------------------------------------------------
+    # 세이브: 플레이에 필요한 값만 저장한다. 발판 객체 참조는 복원하지 않는다.
+    # ------------------------------------------------------------------
+    def __getstate__(self):
+        names = (
+            "x", "y", "ground_y", "prev_y", "vx", "vy", "facing",
+            "state", "anim_time", "hp", "on_ground", "coyote",
+            "jump_buffer", "jump_held", "jump_cut", "invuln", "hit_stun",
+            "attack_timer", "attack_elapsed", "attack_id", "dash_timer",
+            "dash_cooldown", "dash_invuln", "dash_unlocked",
+            "dev_invincible", "dev_no_cooldown", "event_invincible",
+            "limit_left", "limit_right", "input_locked",
+        )
+        return {name: getattr(self, name) for name in names}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
+        # 눌려 있던 키와 발판 참조는 세이브에 담지 않으므로 여기서 정리한다.
+        self.keys = set()
+        self.floor = None
+        self.drop_request = False
+        self.drop_through = None
+        self.just_jumped = False
+        self.just_landed = False
+        self.land_speed = 0.0
 
     # ------------------------------------------------------------------
     # 입력
@@ -318,7 +347,8 @@ class Girl:
 
     def take_hit(self, source_x):
         # 대쉬 중에는 무적이다.
-        if (self.dev_invincible or self.state == "retire" or self.invuln > 0
+        if (self.dev_invincible or self.event_invincible
+                or self.state == "retire" or self.invuln > 0
                 or self.dash_timer > 0 or self.dash_invuln > 0):
             return False
         self.hp -= 1
@@ -362,6 +392,7 @@ class Girl:
         self.on_ground = True
         self.coyote = self.COYOTE
         self.invuln = 1.6
+        self.event_invincible = False
         self.hit_stun = 0.0
         self.attack_timer = 0.0
         self.dash_timer = 0.0

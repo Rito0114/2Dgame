@@ -15,6 +15,11 @@ PORTRAITS = {
 }
 
 REVEAL_SPEED = 26.0  # 글자/초. 타이핑 효과 속도
+# 모든 대사 공통 UI 페이드. 대사가 시작되면 배경이 어두워지고 UI가 나타나며,
+# 마지막 대사를 넘기면 UI가 페이드아웃된 뒤에 다음 상태로 간다.
+UI_FADE_IN_TIME = 0.45
+UI_FADE_OUT_TIME = 0.45
+BG_DARK_ALPHA = 118
 
 EFFECT_DURATIONS = {
     "fade_in": 1.30,
@@ -332,6 +337,23 @@ PHASE3_LAST_STORY = (
     _line("엘마", "지금이라도 네가 저지른 일들을 돌아봤으면 좋겠네."),
 )
 
+# 최종 결전 추적 레이저로 HP가 0이 되고, 보스 낙하 연출이 끝난 뒤 1초 후 재생된다.
+FINAL_CLEAR_STORY = (
+    _line("블랙 하운드", "크윽...! 어째서... 어째서 또 네놈에게...!"),
+    _line("엘마", "이제 그만해. 더 싸워 봤자 달라지는 건 없어."),
+    _line("블랙 하운드", "아직... 아직 끝나지 않았다...!"),
+    _line("엘마", "끝났어. 네가 인정하든 말든."),
+    _line("블랙 하운드", "우리들의 싸움은... 아직..."),
+    _line("엘마", "네가 정말 수인들을 위한다면, 이제는 네가 저지른 일부터 책임져."),
+    _line("블랙 하운드", "..."),
+    _line("엘마", "...국장님. 대상 제압 완료."),
+    _line("엘마", "주변 상황은 정리되는 대로 보고하겠습니다."),
+    _line("국장", "수고했다, 엘마. 이번에도 훌륭하게 임무를 완수했군."),
+    _line("엘마", "네. 그러니까 약속하신 휴가는 꼭 지켜 주세요."),
+    _line("국장", "하하, 물론이지. 이번에는 확실히 쉬게 해 주겠네."),
+    _line("엘마", "...지난번에도 그렇게 말씀하셨거든요."),
+)
+
 # 3페이즈 체력이 1(하한)에 닿았을 때, 보스가 남은 수단을 모두 쓰기 직전 대사.
 PHASE3_GIMMICK_STORY = (
     _line("블랙 하운드", "전부 쏟아부어!!!"),
@@ -358,6 +380,7 @@ STORY_BY_STAGE = {
     "3_final": PHASE2_FINAL_STORY,
     "3_gimmick": PHASE3_GIMMICK_STORY,
     "3_last": PHASE3_LAST_STORY,
+    "3_final_clear": FINAL_CLEAR_STORY,
 }
 
 # 대사 종료 후 화면 중앙에 띄우는 두 줄(큰 제목, 작은 부제).
@@ -401,6 +424,10 @@ class StoryPlayer:
         self.flash = 0.0
         self.revealed = 0.0  # 현재 대사에서 표시된 글자 수
         self.last_speaker = "엘마"  # 빈 연출 턴에도 마지막 초상화를 유지
+        self.bg_alpha = 0.0  # 배경 어두움(0~1). 시작할 때만 페이드인한다.
+        self.ui_alpha = 0.0  # 대화 UI(0~1). 처음엔 페이드인, 마지막엔 페이드아웃.
+        self.ui_fading_out = False
+        self.ui_fade_out_time = 0.0
         rng = random.Random(11)
         self.smoke_puffs = [
             [rng.uniform(0, self.width), rng.uniform(0, self.height),
@@ -473,6 +500,19 @@ class StoryPlayer:
             return 0.0
         return math.sin(self.progress * 12.0) * 14.0
 
+    # -- 공통 UI 페이드 --------------------------------------------------
+    def _update_ui_fade(self, dt):
+        self.bg_alpha = min(1.0, self.bg_alpha + dt / UI_FADE_IN_TIME)
+        if self.ui_fading_out:
+            self.ui_fade_out_time += dt
+            self.ui_alpha = max(
+                0.0, 1.0 - self.ui_fade_out_time / UI_FADE_OUT_TIME)
+            if self.ui_alpha <= 0.0:
+                self.ui_alpha = 0.0
+                self.finished = True
+        else:
+            self.ui_alpha = min(1.0, self.ui_alpha + dt / UI_FADE_IN_TIME)
+
     # -- 진행 ----------------------------------------------------------
     def _on_enter(self, step):
         if step is None:
@@ -490,11 +530,12 @@ class StoryPlayer:
         return step
 
     def advance(self):
-        """다음 단계로 넘어간다. 마지막 단계면 finished 를 켠다."""
-        if self.finished:
+        """다음 단계로 넘어간다. 마지막 단계면 UI 페이드아웃을 시작한다."""
+        if self.finished or self.ui_fading_out:
             return None
         if self.index + 1 >= len(self.steps):
-            self.finished = True
+            self.ui_fading_out = True
+            self.ui_fade_out_time = 0.0
             return None
         self.index += 1
         self.elapsed = 0.0
@@ -504,6 +545,7 @@ class StoryPlayer:
         """대사는 타이핑만, 빈 연출 턴은 시간이 지나면 자동으로 넘어간다."""
         if self.finished:
             return
+        self._update_ui_fade(dt)
         step = self.current()
         if step is None:
             self.finished = True
@@ -524,6 +566,7 @@ class StoryPlayer:
                     puff[0] = random.uniform(0, self.width)
 
         # 괄호 연출(빈 턴)은 스페이스 없이 이어진다. 대사는 입력 대기.
-        if step["kind"] == "effect" and self.elapsed >= self.duration(step):
+        if (not self.ui_fading_out and step["kind"] == "effect"
+                and self.elapsed >= self.duration(step)):
             return self.advance()
         return None

@@ -44,6 +44,14 @@ class Coin:
         self.phase = phase
         self.taken = False
 
+    def __getstate__(self):
+        return {"x": self.x, "y": self.y,
+                "phase": self.phase, "taken": self.taken}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
+
     def draw(self, art, camera_x, time, shake_x=0.0):
         if self.taken:
             return
@@ -62,6 +70,14 @@ class HeartPickup:
         self.y = y
         self.phase = phase
         self.taken = False
+
+    def __getstate__(self):
+        return {"x": self.x, "y": self.y,
+                "phase": self.phase, "taken": self.taken}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
 
     def draw(self, art, camera_x, time, shake_x=0.0):
         if self.taken:

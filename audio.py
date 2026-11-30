@@ -136,6 +136,19 @@ def apply_sfx_volumes():
         mix.Mix_VolumeChunk(chunk, sfx_level(name))
 
 
+def getstate():
+    """세이브에 담을 옵션 값. SDL 핸들은 절대 저장하지 않는다."""
+    return {"bgm_volume": BGM_VOLUME,
+            "sfx_volume": SFX_VOLUME,
+            "muted": MUTED}
+
+
+def setstate(state):
+    set_bgm_volume(state.get("bgm_volume", BGM_VOLUME))
+    set_sfx_volume(state.get("sfx_volume", SFX_VOLUME))
+    set_muted(state.get("muted", MUTED))
+
+
 class Bgm:
     def __init__(self):
         self.music = None

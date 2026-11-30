@@ -25,7 +25,7 @@ from stage1 import SPEC as STAGE1_SPEC
 from stage2 import SPEC as STAGE2_SPEC
 from stage3 import SPEC as STAGE3_SPEC
 from boss import (BASIC_ATTACK_DAMAGE, Boss, FINAL_PHASE, PHASE_HP_RANGES,
-                  SKILL_ATTACK_DAMAGE)
+                  RETIRE_DONE_TIME, SKILL_ATTACK_DAMAGE)
 from item import Coin, HeartPickup, coin_image
 from lamp import Lamp
 from lobby import Lobby
@@ -39,8 +39,10 @@ from bench import Bench
 from box import Box
 from road import Road
 from scenery import BossScenery
-from boss_pattern import BossPattern, QTE_INPUT_TIME, PHASE3_BARRAGE_TIME
+from boss_pattern import (BossPattern, FINAL_FLOAT_HEIGHT, QTE_INPUT_TIME,
+                          PHASE3_BARRAGE_TIME)
 import story
+import save
 
 WIDTH, HEIGHT = 1280, 720
 GROUND = 140
@@ -50,7 +52,11 @@ FLOAT_DROP = 60
 # 캐릭터와 땅 위의 적이 서는 높이. 도로 그림은 GROUND 에 그대로 둔다.
 STAND_Y = GROUND - FLOAT_DROP
 FPS = 60
-PAUSE_ITEMS = ("resume", "options", "quit")
+PAUSE_ITEMS = ("resume", "options", "save", "quit")
+PAUSE_ROW_TOP = 110  # 패널 중앙 기준 첫 항목 y
+PAUSE_ROW_GAP = 64  # 항목 세로 간격
+SAVE_ACTIONS = ("save", "load", "delete")
+SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
 DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
 DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
@@ -79,6 +85,11 @@ DEV_BOSS_PHASE_LABELS = {
 QTE_KEYS = {sdl2.SDLK_q: "Q", sdl2.SDLK_w: "W",
             sdl2.SDLK_e: "E", sdl2.SDLK_r: "R"}
 QTE_ZOOM = 1.5  # QTE 중 화면 확대 배율
+# 최종 결전 HP 0 낙하 연출: 점점 느려지는 시간과 보스 클로즈업.
+FINAL_FALL_ZOOM = 1.9
+FINAL_FALL_SLOW_DURATION = 2.5  # 이 시간 동안 1.0 → 0.25 배로 느려진다.
+FINAL_FALL_SLOW_MIN = 0.25
+FINAL_FALL_STORY_DELAY = 1.0  # 낙하 애니메이션이 끝난 뒤 대사까지의 실제 시간.
 VOLUME_STEP = max(1, audio.MAX_VOLUME // 20)  # 슬라이드 한 칸 = 5%
 # 예시 PNG에서 측정한 대사 위치(1920x1080 → 1280x720).
 STORY_TEXT_X = 373
@@ -404,19 +415,19 @@ class TextRenderer:
         return self._widths[key]
 
     def draw(self, size, x, y, text, color=(238, 238, 250),
-             align="left", shadow=(8, 8, 20)):
+             align="left", shadow=(8, 8, 20), alpha=255):
         if align == "center":
             x -= self.measure(size, text) * 0.5
         elif align == "right":
             x -= self.measure(size, text)
         if shadow is not None:
-            self._draw(size, x + 2, y - 2, text, shadow)
-        self._draw(size, x, y, text, color)
+            self._draw(size, x + 2, y - 2, text, shadow, alpha)
+        self._draw(size, x, y, text, color, alpha)
 
-    def _draw(self, size, x, y, text, color):
+    def _draw(self, size, x, y, text, color, alpha):
         image = art().text(self.font(size), size, text, color)
         if image is not None:
-            art().blit(image, x + image.w * 0.5, y)
+            art().blit(image, x + image.w * 0.5, y, alpha=alpha)
 
 
 class Platform:
@@ -510,6 +521,13 @@ class Checkpoint:
         self.y = y
         self.active = False
 
+    def __getstate__(self):
+        return {"x": self.x, "y": self.y, "active": self.active}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
+
 
 def death_sound(enemy):
     """곰은 곰 사망음, 고양이와 새는 새 사망음."""
@@ -547,6 +565,19 @@ class Enemy:
         self.fired = False  # 고양이: 이번 공격에서 총알을 쐈는지
         self.next_shot = None  # 고양이: 다음 발사 예정 시각(게임 시간). 처음에는 None
         self.fall_target = STAND_Y  # 새: 쓰러져 떨어질 y. 구덩이 위면 화면 아래로 떨어진다.
+
+    def __getstate__(self):
+        names = (
+            "kind", "x", "y", "ax", "ay", "left", "right", "width",
+            "height", "phase", "vx", "alive", "last_attack", "anim_time",
+            "attack_hold", "attack_t", "death_time", "death_y", "facing",
+            "was_visible", "fired", "next_shot", "fall_target",
+        )
+        return {name: getattr(self, name) for name in names}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
 
     @property
     def top(self):
@@ -1060,10 +1091,19 @@ class Game:
         self.last_attack_id = 0
         self.dust_timer = 0.0
         self.qte_zoom = 1.0  # QTE 중 캐릭터 쪽으로 확대하는 배율
+        # 최종 결전 낙하 연출 상태.
+        self.final_fall_zoom = 1.0
+        self.final_fall_time = 0.0
+        self.final_fall_time_scale = 1.0
+        self.final_fall_wait = -1.0  # 낙하 완료 후 대사까지 남은 실제 시간.
         self.fps = 0.0
         self.renderer_name = ""
         self.menu_index = 0
         self.options_index = 0
+        self.save_index = 0
+        self.save_action = 0
+        self.save_message = ""
+        self.save_message_time = 0.0
         # 개발자 메뉴(F11) 설정. 스테이지를 바꿔도 유지된다.
         self.dev_index = 0
         self.dev_prev_state = None
@@ -1089,8 +1129,32 @@ class Game:
         self.smoke_log = []
 
     # ------------------------------------------------------------------
+    # 세이브: 게임 진행에 필요한 값만 저장한다.
+    # ------------------------------------------------------------------
+    def __getstate__(self):
+        names = (
+            "stage", "state", "time", "play_time", "score", "coin_count",
+            "kill_count", "checkpoint", "best_score", "clear_bonus",
+            "boss_phase_checkpoint", "phase3_last_story_started",
+            "pending_skill_unlock", "skill_popup_time", "intro_mode",
+            "intro_time", "camera", "camera_follow", "last_attack_id",
+            "dev_invincible", "dev_free_stage", "dev_no_cooldown",
+        )
+        return {name: getattr(self, name) for name in names}
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            setattr(self, name, value)
+        # 세이브는 항상 플레이 중에만 만들 수 있다.
+        self.state = "play"
+
+    # ------------------------------------------------------------------
     def start(self, skip_story=False, skill_unlock=False):
         self.qte_zoom = 1.0
+        self.final_fall_zoom = 1.0
+        self.final_fall_time = 0.0
+        self.final_fall_time_scale = 1.0
+        self.final_fall_wait = -1.0
         self.world = World(STAGES[self.stage])
         self.bgm.play(self.world.spec.bgm)
         self.girl = Girl(160, STAND_Y)
@@ -1187,6 +1251,140 @@ class Game:
             self.girl.clear_keys()
 
     # ------------------------------------------------------------------
+    # 세이브 / 로드
+    # ------------------------------------------------------------------
+    def save_game(self, slot):
+        """지금 진행 상황을 슬롯 파일에 피클로 저장한다."""
+        if self.state not in ("play", "paused", "save_menu"):
+            return False
+        world = self.world
+        data = {
+            "version": save.SAVE_VERSION,
+            "saved_at": time.time(),
+            "stage": self.stage,
+            "stage_name": world.spec.name,
+            "score": self.score,
+            "play_time": self.play_time,
+            "game": self.__getstate__(),
+            "girl": self.girl.__getstate__(),
+            "world": {
+                "furniture": [(kind, cx) for kind, _, cx in world.furniture],
+                "coins": [coin.__getstate__() for coin in world.coins],
+                "hearts": [heart.__getstate__() for heart in world.hearts],
+                "checkpoints": [cp.__getstate__() for cp in world.checkpoints],
+                "enemies": [enemy.__getstate__() for enemy in world.enemies],
+                "boss": (world.boss.__getstate__() if world.boss is not None
+                         else None),
+            },
+            "boss_pattern": (self.boss_pattern.__getstate__()
+                             if self.boss_pattern is not None else None),
+            "audio": audio.getstate(),
+        }
+        return save.save_slot(slot, data)
+
+    @staticmethod
+    def _restore_list(items, states, factory):
+        """저장된 상태를 기존 객체에 덮어쓰고, 모자란 객체는 새로 만든다."""
+        restored = []
+        for state in states:
+            obj = (items[len(restored)] if len(restored) < len(items)
+                   else factory(state))
+            obj.__setstate__(state)
+            restored.append(obj)
+        items[:] = restored
+
+    def load_game(self, slot):
+        """슬롯을 읽어 저장 당시의 진행 상황으로 되돌린다."""
+        data = save.load_slot(slot)
+        if data is None:
+            return False
+        try:
+            stage = int(data["stage"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if stage not in STAGES:
+            return False
+
+        # 월드/캐릭터/보스를 스테이지 규칙대로 새로 만든 뒤 상태만 덮어쓴다.
+        self.stage = stage
+        self.start(skip_story=True)
+        game_state = data.get("game")
+        if isinstance(game_state, dict):
+            self.__setstate__(game_state)
+        girl_state = data.get("girl")
+        if isinstance(girl_state, dict):
+            self.girl.__setstate__(girl_state)
+
+        world = self.world
+        world_state = data.get("world", {})
+        # 가구는 랜덤으로 배치되므로 저장된 위치로 다시 만들어 발판도 맞춘다.
+        furniture_state = world_state.get("furniture")
+        if furniture_state:
+            spec = world.spec
+            restored = []
+            for kind, cx in furniture_state:
+                prop = (Box(STAND_Y, spec.box_file) if kind == "high"
+                        else Bench(spec.bench_file))
+                restored.append((kind, prop, cx))
+            world.furniture[:] = restored
+            world.platforms[:] = [p for p in world.platforms if not p.one_way]
+            world._add_surfaces()
+            if world.scenery is not None:
+                world.scenery.hide_pillars_behind(world.furniture)
+        self._restore_list(
+            world.coins, world_state.get("coins", ()),
+            lambda st: Coin(st.get("x", 0.0), st.get("y", 0.0),
+                            st.get("phase", 0.0)))
+        self._restore_list(
+            world.hearts, world_state.get("hearts", ()),
+            lambda st: HeartPickup(st.get("x", 0.0), st.get("y", 0.0),
+                                   st.get("phase", 0.0)))
+        self._restore_list(
+            world.checkpoints, world_state.get("checkpoints", ()),
+            lambda st: Checkpoint(st.get("x", 0.0), st.get("y", 0.0)))
+        self._restore_list(
+            world.enemies, world_state.get("enemies", ()),
+            lambda st: Enemy(st.get("kind", "bear"), st.get("x", 0.0),
+                             st.get("y", STAND_Y), st.get("left", 0.0),
+                             st.get("right", 0.0), st.get("phase", 0.0)))
+
+        boss_state = world_state.get("boss")
+        if boss_state is not None:
+            if world.boss is None:
+                spec = world.spec
+                world.boss = Boss(spec.boss_x, STAND_Y,
+                                  spec.boss_left, spec.boss_right)
+            world.boss.__setstate__(boss_state)
+        pattern_state = data.get("boss_pattern")
+        if pattern_state is not None and self.boss_pattern is not None:
+            self.boss_pattern.__setstate__(pattern_state)
+
+        audio_state = data.get("audio")
+        if isinstance(audio_state, dict):
+            audio.setstate(audio_state)
+
+        # 연출/투사체는 저장하지 않고 로드 시점에 맞게 정리한다.
+        self.particles = []
+        self.slashes = []
+        self.impacts = []
+        self.bullets = []
+        self.shake = 0.0
+        self.shake_x = 0.0
+        self.qte_zoom = 1.0
+        self.final_fall_zoom = 1.0
+        self.final_fall_time = 0.0
+        self.final_fall_time_scale = 1.0
+        self.final_fall_wait = -1.0
+        self.dust_timer = 0.0
+        self._prev_girl_x = self.girl.x
+        self.story.finished = True
+        self.state = "play"
+        self.menu_index = 0
+        self.bgm.resume()  # 일시정지 중 저장했을 수 있으므로 음악을 다시 재생한다.
+        pico2d.hide_cursor()
+        return True
+
+    # ------------------------------------------------------------------
     # 스테이지 오프닝/엔딩 시나리오
     # ------------------------------------------------------------------
     def advance_story(self):
@@ -1226,7 +1424,8 @@ class Game:
         if mode is None:
             mode = "warning" if self.story.key == "2_end" else "title"
         self.intro_mode = mode
-        self.intro_time = 0.0
+        # 대사 UI는 cutscene 에서 이미 페이드아웃됐으므로 제목 페이드인부터 시작한다.
+        self.intro_time = STORY_UI_FADE_TIME
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
@@ -1237,6 +1436,10 @@ class Game:
         if self.state == "cutscene" and self.story.key == "2_end":
             # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
             self.begin_stage_intro(mode="warning")
+            return
+        if self.state == "cutscene" and self.story.key == "3_final_clear":
+            # 마지막 대사를 건너뛰어도 스테이지는 클리어된다.
+            self._clear_stage()
             return
         if self.story.key in ("3_phase2", "3_hp60", "3_hp30", "3_final",
                               "3_gimmick", "3_last") and self.boss_pattern is not None:
@@ -1380,10 +1583,49 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
+    def begin_final_fall(self):
+        """최종 결전 HP 0: 보스 낙하 클로즈업과 슬로모션을 시작한다."""
+        if self.state != "play":
+            return
+        boss = self.world.boss
+        self.state = "final_fall"
+        self.final_fall_zoom = 1.0
+        self.final_fall_time = 0.0
+        self.final_fall_time_scale = 1.0
+        self.final_fall_wait = -1.0
+        self.shake = max(self.shake, 14.0)
+        self.sfx.play("bear_deathsound.mp3")
+        if boss is not None:
+            self.burst(boss.x, boss.y + boss.float_offset + 120,
+                       (255, 200, 120), 50, 440, 1.0, 6, gravity=120)
+        # 연출 중에는 캐릭터를 조작할 수 없고 어떤 피격도 받지 않는다.
+        self.girl.event_invincible = True
+        self.girl.set_input_lock(True)
+        self.girl.clear_keys()
+        # 남은 적 탄막을 지우고 보스를 화면 중앙에 두고 따라간다.
+        self.bullets.clear()
+        self.bombs.bombs.clear()
+        self.bombs.blasts.clear()
+        self.camera_follow = "boss"
+        pico2d.hide_cursor()
+
+    def _begin_final_clear_story(self):
+        """보스가 완전히 쓰러지고 1초 뒤에 엔딩 대사를 시작한다."""
+        self.girl.event_invincible = False
+        self.girl.set_input_lock(False)
+        self.final_fall_zoom = 1.0
+        first = self.story.reset("3_final_clear")
+        self.state = "cutscene"
+        self._apply_story_effect(first)
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
+
     def _finish_story(self):
         """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key in (3, "3_phase2", "3_hp60", "3_hp30", "3_final",
-                              "3_gimmick", "3_last"):
+        if self.story.key == "3_final_clear":
+            self._clear_stage()
+        elif self.story.key in (3, "3_phase2", "3_hp60", "3_hp30", "3_final",
+                                "3_gimmick", "3_last"):
             self.finish_cutscene()
         else:
             self.begin_stage_intro()
@@ -1485,6 +1727,50 @@ class Game:
         if self.state == "options":
             self.state = "paused"
 
+    def open_save_menu(self):
+        """일시정지 메뉴에서 세이브 슬롯 화면으로 들어간다."""
+        if self.state == "paused":
+            self.state = "save_menu"
+            self.save_index = 0
+            self.save_action = 0
+            self.save_message = ""
+            self.save_message_time = 0.0
+            pico2d.show_cursor()
+
+    def close_save_menu(self):
+        """세이브 화면을 닫고 일시정지 메뉴로 돌아간다."""
+        if self.state == "save_menu":
+            self.state = "paused"
+            self.menu_index = PAUSE_ITEMS.index("save")
+            pico2d.show_cursor()
+
+    def _set_save_message(self, message):
+        self.save_message = message
+        self.save_message_time = 2.6
+
+    def run_save_action(self, action=None):
+        """선택한 슬롯에 저장/불러오기/삭제를 실행한다."""
+        if self.state != "save_menu" or self.save_index >= save.SLOT_COUNT:
+            return
+        slot = self.save_index
+        action = SAVE_ACTIONS[self.save_action] if action is None else action
+        if action == "save":
+            ok = self.save_game(slot)
+            self._set_save_message(
+                "%d번 슬롯에 저장했습니다." % (slot + 1) if ok
+                else "저장에 실패했습니다.")
+        elif action == "load":
+            if save.peek_slot(slot) is None:
+                self._set_save_message("비어 있는 슬롯입니다.")
+                return
+            self._set_save_message("%d번 슬롯을 불러왔습니다." % (slot + 1))
+            self.load_game(slot)  # state 가 play 로 바뀌면 메시지는 사라진다.
+        else:
+            ok = save.delete_slot(slot)
+            self._set_save_message(
+                "%d번 슬롯을 삭제했습니다." % (slot + 1) if ok
+                else "삭제할 세이브가 없습니다.")
+
     def adjust_option_volume(self, direction):
         """선택한 음량 슬라이드를 한 칸 움직인다."""
         if self.options_index == 0:
@@ -1514,7 +1800,8 @@ class Game:
 
     def pause_item_rects(self):
         cx, cy = WIDTH // 2, HEIGHT // 2
-        return [(cx - 170, cy + 30 - i * 56 - 22, 340, 44)
+        return [(cx - 170, cy + PAUSE_ROW_TOP - i * PAUSE_ROW_GAP - 22,
+                 340, 44)
                 for i in range(len(PAUSE_ITEMS))]
 
     def option_item_rects(self):
@@ -1538,10 +1825,37 @@ class Game:
         return ((cx - 170, cy - 138, 48, 30),
                 (cx + 122, cy - 138, 48, 30))
 
+    def save_slot_rects(self):
+        cx, cy = WIDTH // 2, HEIGHT // 2
+        return [(cx - 330, cy + 80 - i * 52 - 20, 660, 40)
+                for i in range(save.SLOT_COUNT)]
+
+    def save_action_rects(self, row):
+        cx, cy = WIDTH // 2, HEIGHT // 2
+        y = cy + 80 - row * 52 - 20
+        return [(cx + 120 + i * 100, y + 5, 90, 30)
+                for i in range(len(SAVE_ACTIONS))]
+
+    def save_back_rect(self):
+        cx, cy = WIDTH // 2, HEIGHT // 2
+        return (cx - 330, cy + 80 - save.SLOT_COUNT * 52 - 20, 660, 40)
+
     def handle_mouse_hover(self, ev):
         """메뉴 위에 마우스를 올리면 해당 항목을 선택한다."""
         x, y = self._mouse_pos(ev)
-        if self.state == "paused":
+        if self.state == "save_menu":
+            for row in range(save.SLOT_COUNT):
+                for action, rect in enumerate(self.save_action_rects(row)):
+                    if in_rect(x, y, rect):
+                        self.save_index = row
+                        self.save_action = action
+                        return
+            idx = hit_index(self.save_slot_rects(), x, y)
+            if idx is not None:
+                self.save_index = idx
+            elif in_rect(x, y, self.save_back_rect()):
+                self.save_index = save.SLOT_COUNT
+        elif self.state == "paused":
             idx = hit_index(self.pause_item_rects(), x, y)
             if idx is not None:
                 self.menu_index = idx
@@ -1569,6 +1883,20 @@ class Game:
             else:
                 self.finish_cutscene()
             return True
+        if self.state == "save_menu":
+            if in_rect(x, y, self.save_back_rect()):
+                self.close_save_menu()
+                return True
+            idx = hit_index(self.save_slot_rects(), x, y)
+            if idx is None:
+                return True
+            self.save_index = idx
+            for action, rect in enumerate(self.save_action_rects(idx)):
+                if in_rect(x, y, rect):
+                    self.save_action = action
+                    self.run_save_action()
+                    break
+            return True
         if self.state == "paused":
             idx = hit_index(self.pause_item_rects(), x, y)
             if idx is None:
@@ -1579,6 +1907,8 @@ class Game:
                 self.toggle_pause()
             elif choice == "options":
                 self.open_options()
+            elif choice == "save":
+                self.open_save_menu()
             else:
                 return False
             return True
@@ -1634,6 +1964,14 @@ class Game:
     # ------------------------------------------------------------------
     def update(self, dt):
         dt = min(dt, 0.05)
+        if self.state == "final_fall":
+            # 낙하 연출은 실제 시간으로 진행되고, 월드만 점점 느려진다.
+            self._update_final_fall(dt)
+            return
+        if self.state == "save_menu":
+            # 메뉴가 열려 있는 동안에는 게임 시간이 흐르지 않는다.
+            self.save_message_time = max(0.0, self.save_message_time - dt)
+            return
         self.time += dt
         self._update_motes(dt)
         self.skill_bg.update(dt, self.state == "play" and self.girl.state == "dash")
@@ -1663,6 +2001,51 @@ class Game:
             self._update_play(dt)
         else:
             self._update_effects(dt)
+
+    def _update_final_fall(self, dt):
+        """보스 낙하 클로즈업: 실제 시간은 그대로, 월드는 점점 느려진다."""
+        boss = self.world.boss
+        self.final_fall_time += dt
+        t = clamp(self.final_fall_time / FINAL_FALL_SLOW_DURATION, 0.0, 1.0)
+        self.final_fall_time_scale = (
+            FINAL_FALL_SLOW_MIN + (1.0 - FINAL_FALL_SLOW_MIN) * (1.0 - t))
+        sim_dt = dt * self.final_fall_time_scale
+
+        self.time += sim_dt
+        self._update_motes(sim_dt)
+        self.skill_bg.update(sim_dt, False)
+
+        target_zoom = FINAL_FALL_ZOOM
+        self.final_fall_zoom += (
+            (target_zoom - self.final_fall_zoom) * min(1.0, dt * 3.4))
+        if abs(self.final_fall_zoom - target_zoom) < 0.001:
+            self.final_fall_zoom = target_zoom
+
+        if boss is not None:
+            boss.update(sim_dt, self.girl.x)
+            fall = clamp(boss.death_time / RETIRE_DONE_TIME, 0.0, 1.0)
+            eased = fall * fall * (3.0 - 2.0 * fall)
+            boss.float_offset = FINAL_FLOAT_HEIGHT * (1.0 - eased)
+            target = clamp(boss.x - WIDTH * 0.5, 0,
+                           self.world.world_w - WIDTH)
+            self.camera += (target - self.camera) * min(1.0, dt * 5.0)
+        self.girl.update(sim_dt, self.world.platforms)
+        self._update_effects(sim_dt)
+
+        if (boss is not None and boss.death_time >= RETIRE_DONE_TIME
+                and self.final_fall_wait < 0.0):
+            self.final_fall_wait = FINAL_FALL_STORY_DELAY
+        if self.final_fall_wait >= 0.0:
+            self.final_fall_wait -= dt
+            if self.final_fall_wait <= 0.0:
+                self._begin_final_clear_story()
+
+    def _final_fall_focus(self):
+        """클로즈업 카메라가 따라갈 보스 몸통 중심(월드 좌표)."""
+        boss = self.world.boss
+        if boss is None:
+            return (self.girl.x, self.girl.y + self.girl.HITBOX_H * 0.45)
+        return (boss.x, boss.y + boss.float_offset + boss.height * 0.45)
 
     def _update_cutscene(self, dt):
         step = self.story.update(dt)
@@ -1889,16 +2272,20 @@ class Game:
             return
         self._clear_stage()
 
+    def _award_stage_clear(self):
+        """모든 스테이지가 같은 기준으로 클리어 점수를 받는다."""
+        self.clear_bonus = int(max(0, self.world.spec.time_bonus - self.play_time * 25))
+        self.score += self.clear_bonus + 500
+        self.best_score = max(self.best_score, self.score)
+        self.kill_count += 1
+
     def _clear_stage(self):
         """스테이지 클리어 화면으로 전환한다."""
         if self.state not in ("play", "cutscene"):
             return
         self.story.finished = True
         self.state = "clear"
-        self.clear_bonus = int(max(0, self.world.spec.time_bonus - self.play_time * 25))
-        self.score += self.clear_bonus + 500
-        self.best_score = max(self.best_score, self.score)
-        self.kill_count += 1
+        self._award_stage_clear()
         self.shake = 12.0
         self.sfx.play("bear_deathsound.mp3")
         self.burst(self.world.boss.x, self.world.boss.y + 140,
@@ -1958,9 +2345,7 @@ class Game:
         if self.world.boss is not None and not self.world.boss.defeated:
             return
         if abs(self.girl.x - self.world.goal_x) < 46:
-            self.clear_bonus = int(max(0, self.world.spec.time_bonus - self.play_time * 25))
-            self.score += self.clear_bonus
-            self.best_score = max(self.best_score, self.score)
+            self._award_stage_clear()
             self.shake = 8.0
             self.burst(self.world.goal_x, GROUND + 100,
                        (140, 255, 240), 40, 420, 0.9, 5, gravity=120)
@@ -2156,17 +2541,23 @@ class Game:
                 self._draw_dev_menu()
             return
 
-        if self.qte_zoom > 1.001:
-            self._draw_zoomed_world(self.qte_zoom)
+        zoom = max(self.qte_zoom, self.final_fall_zoom)
+        if zoom > 1.001:
+            focus = (self._final_fall_focus()
+                     if self.state == "final_fall" else None)
+            self._draw_zoomed_world(zoom, focus)
         else:
             self._draw_world()
             self.world.draw_motes(self.motes)
-        self._draw_hud()
+        if self.state != "final_fall":
+            self._draw_hud()
 
         if self.state == "dev_menu":
             self._draw_dev_menu()
         elif self.state == "options":
             self._draw_options()
+        elif self.state == "save_menu":
+            self._draw_save_menu()
         elif self.state == "paused":
             self._draw_pause()
         elif self.state == "skill_unlock":
@@ -2209,36 +2600,45 @@ class Game:
         step = s.current()
         ox = self.shake_x + s.portrait_sway()
 
-        # 배경은 그대로 게임플레이 화면을 어둡게 보여준다.
+        # 배경은 그대로 게임플레이 화면을 보여주고, 대사가 시작될 때 어두워진다.
         self.world.draw_background(self.camera, self.time, self.shake_x)
         self._draw_world()
         self.world.draw_motes(self.motes)
-        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 0, 0, 0, 118, filled=True)
+        dark = int(story.BG_DARK_ALPHA * s.bg_alpha)
+        if dark > 0:
+            pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 0, 0, 0, dark,
+                                  filled=True)
+
+        ui_alpha = int(255 * s.ui_alpha)
 
         # 연기/폭발 파티클은 UI 아래에 깔아야 한다.
         if s.smoke_scene:
             smoke = a.disc((150, 152, 160), glow=True)
             for px, py, radius, alpha, _ in s.smoke_puffs:
                 a.blit(smoke, px + ox * 0.4, py, radius * 2, radius * 2,
-                       int(alpha * 255 * 0.55))
+                       int(alpha * 255 * 0.55 * s.ui_alpha))
 
         # PNG 안에 이미 이름/네모박스가 들어 있으므로 초상화만 얹는다.
         portrait = self._story_portrait(s.speaker)
-        if portrait is not None:
-            a.blit(portrait, WIDTH * 0.5 + ox, HEIGHT * 0.5, WIDTH, HEIGHT)
+        if portrait is not None and ui_alpha > 0:
+            a.blit(portrait, WIDTH * 0.5 + ox, HEIGHT * 0.5, WIDTH, HEIGHT,
+                   ui_alpha)
 
         # 예시 이미지에서 측정한 위치에 대사만 출력한다.
-        if step is not None and step["kind"] == "line" and s.visible_text:
+        if (ui_alpha > 0 and step is not None
+                and step["kind"] == "line" and s.visible_text):
             y = STORY_TEXT_Y
             for line in self._wrap_story_text(
                     s.visible_text, STORY_TEXT_SIZE, STORY_TEXT_WIDTH)[:2]:
                 self.text.draw(STORY_TEXT_SIZE, STORY_TEXT_X, y, line,
-                               (244, 240, 232), shadow=(6, 6, 16))
+                               (244, 240, 232), shadow=(6, 6, 16),
+                               alpha=ui_alpha)
                 y -= STORY_LINE_GAP
 
         if s.flash > 0.0:
             pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT,
-                                  255, 210, 150, int(190 * s.flash),
+                                  255, 210, 150,
+                                  int(190 * s.flash * s.ui_alpha),
                                   filled=True)
         fade = s.fade_alpha()
         if fade > 0:
@@ -2246,13 +2646,10 @@ class Game:
                                   filled=True)
 
     def _story_ui_alpha(self):
-        """대화 UI 페이드아웃 알파(0~255)."""
+        """대화 UI 알파(0~255). 페이드아웃은 이미 cutscene에서 끝난다."""
         if self.state == "cutscene":
-            return 255
-        if self.state != "stage_intro":
-            return 0
-        t = clamp(self.intro_time / STORY_UI_FADE_TIME, 0.0, 1.0)
-        return int(255 * (1.0 - t))
+            return int(255 * self.story.ui_alpha)
+        return 0
 
     def _stage_title_alpha(self):
         """UI 가 다 사라진 뒤 나타나는 제목의 표시 비율(0~1)."""
@@ -2262,22 +2659,14 @@ class Game:
         return clamp(t, 0.0, 1.0)
 
     def _draw_stage_intro(self):
-        a = art()
         # 시나리오와 같은 어두운 게임플레이 화면 위에 연출을 겹친다.
         self.world.draw_background(self.camera, self.time, self.shake_x)
         self._draw_world()
         self.world.draw_motes(self.motes)
-        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 0, 0, 0, 118, filled=True)
+        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 0, 0, 0,
+                              story.BG_DARK_ALPHA, filled=True)
 
-        # 이름표/대사창이 들어 있는 PNG 자체를 서서히 투명하게 만든다.
-        ui_alpha = self._story_ui_alpha()
-        if ui_alpha > 0:
-            portrait = self._story_portrait(self.story.speaker)
-            if portrait is not None:
-                a.blit(portrait, WIDTH * 0.5 + self.shake_x, HEIGHT * 0.5,
-                       WIDTH, HEIGHT, ui_alpha)
-
-        # UI 가 완전히 사라진 뒤 중앙에 제목(또는 WARNING)을 띄운다.
+        # 대화 UI는 cutscene 에서 이미 사라졌다. 중앙에 제목(또는 WARNING)을 띄운다.
         title_alpha = self._stage_title_alpha()
         if title_alpha > 0.0:
             cx, cy = WIDTH // 2, HEIGHT // 2
@@ -2338,12 +2727,17 @@ class Game:
         for bullet in self.bullets:
             bullet.draw(cam, shake)
 
-    def _draw_zoomed_world(self, zoom):
-        """월드를 텍스처에 그린 뒤 캐릭터 주변을 잘라 확대해 화면에 찍는다."""
+    def _draw_zoomed_world(self, zoom, focus=None):
+        """월드를 텍스처에 그린 뒤 focus 주변을 잘라 확대해 화면에 찍는다."""
         renderer = pico2d.pico2d.renderer
         target = art().zoom_target()
         saved_cam = self.camera
-        cam = clamp(self.girl.x - WIDTH * 0.5, 0,
+        if focus is None:
+            focus_x = self.girl.x
+            focus_y = self.girl.y + self.girl.HITBOX_H * 0.45
+        else:
+            focus_x, focus_y = focus
+        cam = clamp(focus_x - WIDTH * 0.5, 0,
                     max(0.0, self.world.world_w - WIDTH))
         self.camera = cam
         sdl2.SDL_RenderSetLogicalSize(renderer, 0, 0)
@@ -2361,8 +2755,8 @@ class Game:
 
         crop_w = WIDTH / zoom
         crop_h = HEIGHT / zoom
-        center_x = self.girl.x - cam
-        center_y = self.girl.y + self.girl.HITBOX_H * 0.45
+        center_x = focus_x - cam
+        center_y = focus_y
         left = clamp(center_x - crop_w * 0.5, 0, WIDTH - crop_w)
         bottom = clamp(center_y - crop_h * 0.5, 0, HEIGHT - crop_h)
         src = pico2d.SDL_Rect(int(left), int(HEIGHT - bottom - crop_h),
@@ -2516,19 +2910,24 @@ class Game:
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 150,
                               filled=True)
         cx, cy = WIDTH // 2, HEIGHT // 2
-        pico2d.draw_rectangle(cx - 210, cy - 170, cx + 210, cy + 170,
+        # 항목이 4개라 패널을 세로로 늘리고, 힌트와 마지막 항목 사이도 띄운다.
+        pico2d.draw_rectangle(cx - 240, cy - 230, cx + 240, cy + 230,
                               20, 26, 52, 235, filled=True)
-        pico2d.draw_rectangle(cx - 210, cy - 170, cx + 210, cy + 170,
+        pico2d.draw_rectangle(cx - 240, cy - 230, cx + 240, cy + 230,
                               120, 220, 210, 200)
-        self.text.draw(44, cx, cy + 110, "PAUSED", (235, 240, 255), "center")
-        labels = {"resume": "계속하기", "options": "옵션", "quit": "게임 종료"}
+        self.text.draw(44, cx, cy + 182, "PAUSED", (235, 240, 255), "center")
+        labels = {"resume": "계속하기", "options": "옵션",
+                  "save": "세이브", "quit": "게임 종료"}
         for i, item in enumerate(PAUSE_ITEMS):
             selected = i == self.menu_index
             color = (255, 236, 190) if selected else (150, 160, 190)
-            prefix = "> " if selected else "  "
-            self.text.draw(28, cx, cy + 30 - i * 56, prefix + labels[item],
-                           color, "center")
-        self.text.draw(16, cx, cy - 145,
+            y = cy + PAUSE_ROW_TOP - i * PAUSE_ROW_GAP
+            # 화살표는 고정 위치, 글자만 가운데 정렬해서 선택에 따라
+            # 라벨이 좌우로 흔들리지 않게 한다.
+            self.text.draw(28, cx - 150, y, ">" if selected else "",
+                           color, "center", shadow=None)
+            self.text.draw(28, cx, y, labels[item], color, "center")
+        self.text.draw(16, cx, cy - 180,
                        "UP / DOWN 선택   ENTER/클릭 확인   ESC 닫기",
                        (120, 136, 172), "center", shadow=None)
 
@@ -2586,6 +2985,64 @@ class Game:
         self.text.draw(24, cx - 300, y - 8, marker + "뒤로", color, "left")
         self.text.draw(16, cx, cy - 170,
                        "↑/↓ 선택   ←/→ 또는 클릭으로 음량 조절   ENTER 토글   ESC 뒤로",
+                       (120, 136, 172), "center", shadow=None)
+
+    def _draw_save_menu(self):
+        """ESC 메뉴의 세이브 슬롯 화면: 저장 / 불러오기 / 삭제."""
+        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 185,
+                              filled=True)
+        cx, cy = WIDTH // 2, HEIGHT // 2
+        pico2d.draw_rectangle(cx - 360, cy - 205, cx + 420, cy + 205,
+                              18, 22, 44, 245, filled=True)
+        pico2d.draw_rectangle(cx - 360, cy - 205, cx + 420, cy + 205,
+                              120, 200, 240, 210)
+        self.text.draw(38, cx + 30, cy + 150, "SAVE / LOAD",
+                       (150, 230, 255), "center")
+
+        for i in range(save.SLOT_COUNT):
+            left, bottom, _, height = self.save_slot_rects()[i]
+            y = bottom + height // 2
+            selected = i == self.save_index
+            color = (255, 236, 190) if selected else (150, 160, 190)
+            marker = "> " if selected else "  "
+            self.text.draw(18, left + 10, y + 2,
+                           "%s%d번 슬롯" % (marker, i + 1), color, "left",
+                           shadow=None)
+            data = save.peek_slot(i)
+            info_color = ((190, 225, 245) if data
+                          else (100, 110, 135))
+            self.text.draw(16, left + 150, y + 2,
+                           save.describe(data), info_color, "left",
+                           shadow=None)
+            for action, rect in enumerate(self.save_action_rects(i)):
+                rx, ry, rw, rh = rect
+                active = i == self.save_index and action == self.save_action
+                enabled = (action == 0 or data is not None)
+                fill = ((90, 170, 230, 240) if active
+                        else (52, 66, 96, 230) if enabled
+                        else (34, 40, 55, 170))
+                pico2d.draw_rectangle(rx, ry, rx + rw, ry + rh,
+                                      *fill, filled=True)
+                pico2d.draw_rectangle(rx, ry, rx + rw, ry + rh,
+                                      120, 170, 220, 180)
+                label_color = ((255, 245, 215) if enabled
+                               else (95, 105, 125))
+                self.text.draw(16, rx + rw // 2, ry + 7,
+                               SAVE_ACTION_LABELS[SAVE_ACTIONS[action]],
+                               label_color, "center", shadow=None)
+
+        back = self.save_back_rect()
+        back_selected = self.save_index == save.SLOT_COUNT
+        back_color = ((255, 236, 190) if back_selected
+                      else (150, 160, 190))
+        self.text.draw(20, cx - 300, back[1] + 10,
+                       ("> " if back_selected else "  ") + "뒤로",
+                       back_color, "left", shadow=None)
+        if self.save_message_time > 0.0 and self.save_message:
+            self.text.draw(18, cx + 30, cy - 160, self.save_message,
+                           (255, 220, 150), "center", shadow=None)
+        self.text.draw(14, cx + 30, cy - 185,
+                       "↑/↓ 슬롯   ←/→ 동작   ENTER/클릭 실행   ESC 뒤로",
                        (120, 136, 172), "center", shadow=None)
 
     def _draw_dev_menu(self):
@@ -2821,6 +3278,24 @@ def main():
                             game.next_stage()
                         else:
                             game.restart_boss_phase()
+                elif game.state == "save_menu":
+                    if ev.key in (sdl2.SDLK_ESCAPE, sdl2.SDLK_p):
+                        game.close_save_menu()
+                    elif ev.key == sdl2.SDLK_UP:
+                        game.save_index = ((game.save_index - 1)
+                                           % (save.SLOT_COUNT + 1))
+                    elif ev.key == sdl2.SDLK_DOWN:
+                        game.save_index = ((game.save_index + 1)
+                                           % (save.SLOT_COUNT + 1))
+                    elif ev.key in (sdl2.SDLK_LEFT, sdl2.SDLK_RIGHT):
+                        step = -1 if ev.key == sdl2.SDLK_LEFT else 1
+                        game.save_action = ((game.save_action + step)
+                                            % len(SAVE_ACTIONS))
+                    elif ev.key in (sdl2.SDLK_RETURN, sdl2.SDLK_SPACE):
+                        if game.save_index == save.SLOT_COUNT:
+                            game.close_save_menu()
+                        else:
+                            game.run_save_action()
                 elif game.state == "options":
                     if ev.key in (sdl2.SDLK_ESCAPE, sdl2.SDLK_p):
                         game.close_options()
@@ -2852,6 +3327,8 @@ def main():
                             game.toggle_pause()
                         elif choice == "options":
                             game.open_options()
+                        elif choice == "save":
+                            game.open_save_menu()
                         else:
                             running = False
                 elif game.state == "skill_unlock":
