@@ -158,13 +158,8 @@ class Bgm:
     def ok(self):
         return bool(_open())
 
-    def play(self, file_name):
-        """sound 폴더의 file_name 을 반복 재생한다. 같은 곡이면 그대로 둔다."""
-        if not self.ok:
-            return
-        path = os.path.join(SOUND_DIR, file_name)
-        if path == self.path:
-            return
+    def _start(self, path):
+        """곡을 새로 읽어 반복 재생한다. 같은 곡이어도 처음부터 시작한다."""
         self._free()
         music = mix.Mix_LoadMUS(path.encode("utf-8"))
         if not music:
@@ -174,6 +169,23 @@ class Bgm:
         self.path = path
         mix.Mix_VolumeMusic(music_volume())
         mix.Mix_PlayMusic(music, -1)
+        # 일시정지 상태에서 재시작했을 때도 바로 흐르도록 한다.
+        mix.Mix_ResumeMusic()
+
+    def play(self, file_name):
+        """sound 폴더의 file_name 을 반복 재생한다. 같은 곡이면 그대로 둔다."""
+        if not self.ok:
+            return
+        path = os.path.join(SOUND_DIR, file_name)
+        if path == self.path:
+            return
+        self._start(path)
+
+    def restart(self, file_name):
+        """같은 곡이라도 처음부터 다시 재생한다(사망 후 재시작 등)."""
+        if not self.ok:
+            return
+        self._start(os.path.join(SOUND_DIR, file_name))
 
     def pause(self):
         if self.ok:

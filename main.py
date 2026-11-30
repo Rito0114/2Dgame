@@ -1160,7 +1160,8 @@ class Game:
         self.final_fall_time_scale = 1.0
         self.final_fall_wait = -1.0
         self.world = World(STAGES[self.stage])
-        self.bgm.play(self.world.spec.bgm)
+        # 재시작/스테이지 이동 시 같은 곡이어도 처음부터 다시 재생한다.
+        self.bgm.restart(self.world.spec.bgm)
         self.girl = Girl(160, STAND_Y)
         self.girl.limit_left = 24
         self.girl.limit_right = self.world.world_w - 24
