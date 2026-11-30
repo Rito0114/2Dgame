@@ -11,8 +11,11 @@ import pico2d
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOGO_FILE = os.path.join(BASE_DIR, "sprites", "UI", "logo.png")
 LOGO_WIDTH = 960  # 로고 가로 길이(px). 이전의 2배.
-LOGO_CENTER_Y = 400
-PROMPT_Y = 200
+LOGO_CENTER_Y = 460  # 로고를 위로 올려 아래 메뉴 공간을 확보한다.
+# 시작 메뉴는 로고 아래(로고 하단 약 271px)에 배치한다.
+TITLE_MENU_TOP_Y = 220  # 첫 번째 항목('새 게임')의 y
+TITLE_MENU_GAP = 58  # 항목 간격
+TITLE_HINT_Y = 118  # 안내 문구 y
 
 
 class Lobby:
@@ -67,12 +70,12 @@ class Lobby:
         # 시작 메뉴: 새 게임 / 이어서 하기
         labels = ("새 게임", "이어서 하기")
         for i, label in enumerate(labels):
-            y = PROMPT_Y + (1 - i) * 56
+            y = TITLE_MENU_TOP_Y - i * TITLE_MENU_GAP
             selected = i == game.title_index
             color = (255, 236, 190) if selected else (150, 160, 190)
             marker = "> " if selected else "  "
             game.text.draw(30, center_x, y, marker + label, color, "center")
-        game.text.draw(16, center_x, PROMPT_Y - 76,
+        game.text.draw(16, center_x, TITLE_HINT_Y,
                        "↑/↓ 선택   ENTER/클릭 확인",
                        (120, 136, 172), "center", shadow=None)
 

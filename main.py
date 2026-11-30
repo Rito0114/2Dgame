@@ -28,7 +28,7 @@ from boss import (BASIC_ATTACK_DAMAGE, Boss, FINAL_PHASE, PHASE_HP_RANGES,
                   RETIRE_DONE_TIME, SKILL_ATTACK_DAMAGE)
 from item import Coin, HeartPickup, coin_image
 from lamp import Lamp
-from lobby import Lobby, PROMPT_Y as TITLE_MENU_Y
+from lobby import (Lobby, TITLE_MENU_TOP_Y, TITLE_MENU_GAP)
 from bomb import BombField
 import audio
 from audio import Bgm, Sfx
@@ -59,6 +59,7 @@ TITLE_ITEMS = ("new", "continue")
 TITLE_ITEM_LABELS = {"new": "새 게임", "continue": "이어서 하기"}
 SAVE_ACTIONS = ("save", "load", "delete")
 SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
+LOADING_TIME = 1.0  # 스테이지 전환 전 가짜 로딩 화면 최소 대기 시간
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
 DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
 DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
@@ -1108,6 +1109,7 @@ class Game:
         self.save_action = 0
         self.save_message = ""
         self.save_message_time = 0.0
+        self.loading_time = 0.0  # 가짜 로딩 화면에 머문 시간
         # 개발자 메뉴(F11) 설정. 스테이지를 바꿔도 유지된다.
         self.dev_index = 0
         self.dev_prev_state = None
@@ -1252,6 +1254,21 @@ class Game:
         self.state = "play"
         self.girl.clear_keys()
         pico2d.hide_cursor()
+
+    def begin_stage_transition(self):
+        """클리어 화면에서 R: 다음 스테이지로 넘어가기 전에 로딩 화면을 보여준다."""
+        if self.state != "clear":
+            return
+        self.state = "loading"
+        self.loading_time = 0.0
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
+
+    def finish_stage_transition(self):
+        """로딩 화면에서 SPACE: 대기 시간이 지났으면 다음 스테이지를 시작한다."""
+        if self.state != "loading" or self.loading_time < LOADING_TIME:
+            return
+        self.next_stage()
 
     def next_stage(self):
         """클리어 후 다음 스테이지로. 마지막 스테이지 다음은 1스테이지다."""
@@ -1825,7 +1842,8 @@ class Game:
 
     def title_item_rects(self):
         cx = WIDTH // 2
-        return [(cx - 150, TITLE_MENU_Y + (1 - i) * 56 - 20, 300, 40)
+        return [(cx - 150, TITLE_MENU_TOP_Y - i * TITLE_MENU_GAP - 20,
+                 300, 40)
                 for i in range(len(TITLE_ITEMS))]
 
     def pause_item_rects(self):
@@ -2011,6 +2029,11 @@ class Game:
         if self.state == "save_menu":
             # 메뉴가 열려 있는 동안에는 게임 시간이 흐르지 않는다.
             self.save_message_time = max(0.0, self.save_message_time - dt)
+            return
+        if self.state == "loading":
+            # 가짜 로딩 화면: 게임 시간은 멈추고 로딩 시각만 흐른다.
+            self.loading_time = min(LOADING_TIME,
+                                    self.loading_time + dt)
             return
         self.time += dt
         self._update_motes(dt)
@@ -2572,6 +2595,10 @@ class Game:
                 self._draw_stage_intro()
             if self.state == "dev_menu":
                 self._draw_dev_menu()
+            return
+
+        if self.state == "loading":
+            self._draw_loading()
             return
 
         self.world.draw_background(self.camera, self.time, self.shake_x)
@@ -3178,7 +3205,45 @@ class Game:
                        "TOTAL SCORE  %06d" % self.score,
                        (245, 245, 255), "center")
         self.text.draw(20, WIDTH // 2, HEIGHT // 2 - 126,
-                       "R 키를 눌러 다음 스테이지", (170, 200, 230), "center")
+                       "R 키를 눌러 로딩 화면으로", (170, 200, 230), "center")
+
+    def _draw_loading(self):
+        """스테이지 전환 전 1초짜리 가짜 로딩 화면."""
+        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 11, 28, 255,
+                              filled=True)
+        cx, cy = WIDTH // 2, HEIGHT // 2
+        progress = min(1.0, self.loading_time / LOADING_TIME)
+        dots = "." * (1 + int(self.loading_time * 3) % 3)
+        next_stage = self.stage % len(STAGES) + 1
+
+        self.text.draw(26, cx, cy + 170, "STAGE %d" % next_stage,
+                       (120, 170, 220), "center", shadow=None)
+        self.text.draw(60, cx, cy + 88, "LOADING" + dots,
+                       (130, 250, 225), "center")
+
+        bar_width, bar_height = 520, 20
+        left, bottom = cx - bar_width // 2, cy - 6
+        pico2d.draw_rectangle(left, bottom, left + bar_width,
+                              bottom + bar_height, 26, 34, 62, 255,
+                              filled=True)
+        filled = int(bar_width * progress)
+        if filled > 0:
+            pico2d.draw_rectangle(left, bottom, left + filled,
+                                  bottom + bar_height, 130, 250, 225, 255,
+                                  filled=True)
+        pico2d.draw_rectangle(left, bottom, left + bar_width,
+                              bottom + bar_height, 120, 180, 230, 180)
+
+        if progress >= 1.0:
+            label = "SPACE 키를 눌러 다음 스테이지"
+            color = (255, 236, 190)
+        else:
+            label = "잠시만 기다려 주세요..."
+            color = (130, 145, 180)
+        self.text.draw(22, cx, cy - 82, label, color, "center", shadow=None)
+        self.text.draw(16, cx, cy - 140,
+                       "%.1f / %.1f 초" % (self.loading_time, LOADING_TIME),
+                       (110, 125, 160), "center", shadow=None)
 
     def _draw_gameover(self):
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 180,
@@ -3323,9 +3388,13 @@ def main():
                     # 스테이지 종료 화면에서는 R 키만 받는다.
                     if ev.key == sdl2.SDLK_r:
                         if game.state == "clear":
-                            game.next_stage()
+                            game.begin_stage_transition()
                         else:
                             game.restart_boss_phase()
+                elif game.state == "loading":
+                    # 로딩 화면에서는 1초가 지난 뒤 SPACE 로 넘어간다.
+                    if ev.key == sdl2.SDLK_SPACE:
+                        game.finish_stage_transition()
                 elif game.state == "save_menu":
                     if ev.key in (sdl2.SDLK_ESCAPE, sdl2.SDLK_p):
                         game.close_save_menu()
