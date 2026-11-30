@@ -63,7 +63,7 @@ TITLE_ITEM_LABELS = {"new": "새 게임", "continue": "이어서 하기"}
 SAVE_ACTIONS = ("save", "load", "delete")
 SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
 LOADING_TIME = 1.0  # 스테이지 전환 전 가짜 로딩 화면 최소 대기 시간
-NEW_GAME_LOADING_TIME = LOADING_TIME * 2.0  # 메인 화면 → 1스테이지는 두 배 대기
+NEW_GAME_LOADING_TIME = LOADING_TIME  # 메인 화면 → 1스테이지도 1초 대기
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
 DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
 DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
@@ -1234,14 +1234,14 @@ class Game:
         self.start()
 
     def new_game(self):
-        """메인 화면의 '새 게임': 두 배 긴 로딩 후 1스테이지부터 시작한다."""
+        """메인 화면의 '새 게임': 1초 로딩 후 1스테이지부터 시작한다."""
         if self.state == "title":
             self.begin_new_game_transition()
             return
         self._start_new_game()
 
     def begin_new_game_transition(self):
-        """타이틀에서 1스테이지로 가기 전 2초짜리 로딩 화면을 보여준다."""
+        """타이틀에서 1스테이지로 가기 전 1초짜리 로딩 화면을 보여준다."""
         if self.state != "title":
             return
         self.stage = 1
@@ -3288,10 +3288,6 @@ class Game:
             label = "잠시만 기다려 주세요..."
             color = (130, 145, 180)
         self.text.draw(22, cx, cy - 82, label, color, "center", shadow=None)
-        self.text.draw(16, cx, cy - 140,
-                       "%.1f / %.1f 초" % (self.loading_time,
-                                          self.loading_total),
-                       (110, 125, 160), "center", shadow=None)
 
     def _draw_gameover(self):
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 180,
