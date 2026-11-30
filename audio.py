@@ -16,7 +16,7 @@ SOUND_DIR = os.path.join(BASE_DIR, "sound")
 MAX_VOLUME = mix.MIX_MAX_VOLUME
 
 # 곡/효과음 자체의 섞임 비율은 유지한 채, 옵션의 마스터 음량으로 전체를 조절한다.
-MUSIC_LEVEL = int(MAX_VOLUME * 0.35)
+MUSIC_LEVEL = int(MAX_VOLUME * 0.20)  # 전체 배경음악 음량을 낮춤 (기존 0.35)
 DEFAULT_SFX_LEVEL = int(MAX_VOLUME * 0.7)
 BGM_VOLUME = MAX_VOLUME  # 옵션: 배경음악 음량 (0 ~ MAX_VOLUME)
 SFX_VOLUME = MAX_VOLUME  # 옵션: 효과음 음량 (0 ~ MAX_VOLUME)

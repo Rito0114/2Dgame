@@ -2289,6 +2289,7 @@ class Game:
                 and boss.last_attack != self.girl.attack_id
                 and overlaps(*hitbox, *boss.rect())):
             if boss.hurt(BASIC_ATTACK_DAMAGE):
+                self.sfx.play("boss_hurt.mp3", 1.0)
                 self.score += 100
                 self.shake = max(self.shake, 6.0)
                 self.burst(boss.x, boss.y + boss.height * 0.55,
@@ -2410,6 +2411,7 @@ class Game:
                               else BASIC_ATTACK_DAMAGE)
                     if boss.hurt(damage):
                         self.sfx.play("punch_sound.mp3", 0.4)
+                        self.sfx.play("boss_hurt.mp3", 1.0)
                         self.shake = max(self.shake, 6.0)
                         self.burst(boss.x, boss.y + boss.height * 0.55,
                                    (255, 190, 110), 16, 320, 0.6, 5)

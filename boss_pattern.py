@@ -91,6 +91,9 @@ LASER_FAST_ACTIVE_TIME = 0.5  # 빠른 동시 발사는 발사 0.5초
 PHASE2_COLLAPSE_TIME = 1.2  # 빠른 동시 발사 후 바닥으로 내려오는 시간
 PHASE2_DOWN_TIME = 6.0  # 쓰러져 있는 동안 무적이 풀리는 시간
 
+# 레이저 소리는 경고가 시작될 때가 아니라 실제로 발사되는 시점에 한 번만 재생한다.
+LASER_SOUND_VOLUME = 0.8
+
 # HP 34 미만 QTE: 상자 1층 이동 → 세 높이 경고 → 키 입력 → 점프 회피 → 전면 레이저
 QTE_HP_THRESHOLD = 33  # 2페이즈 체력 하한에서 QTE 진입
 QTE_RUN_SPEED = 400.0  # 상자까지 달려가는 속도 (천천히 뛰어가도록)
@@ -1280,25 +1283,26 @@ class BossPattern:
             "hit": False,
             "warn": LASER_WARN_TIME,
             "active": LASER_ACTIVE_TIME,
+            "sound_volume": LASER_SOUND_VOLUME,
         })
         self.laser_count += 1
-        self.game.sfx.play("skill_sound.mp3", 0.3)
 
     def _spawn_double_laser(self, fast=False):
         """세 높이 중 서로 다른 두 곳에 레이저를 동시에 발사한다."""
         chosen = self._choose_laser_heights(2)
         warn = LASER_FAST_WARN_TIME if fast else LASER_WARN_TIME
         active = LASER_FAST_ACTIVE_TIME if fast else LASER_ACTIVE_TIME
-        for y in chosen:
+        for index, y in enumerate(chosen):
             self.lasers.append({
                 "t": 0.0, "y": y, "hit": False,
                 "warn": warn, "active": active,
+                # 동시 발사도 소리는 한 번만 낸다.
+                "sound_volume": LASER_SOUND_VOLUME if index == 0 else 0.0,
             })
         if fast:
             self.laser_fast_rounds += 1
         else:
             self.laser_double_rounds += 1
-        self.game.sfx.play("skill_sound.mp3", 0.3)
 
     def _laser_spawn_phase(self):
         """지금 발사할 단계와 그 간격을 돌려준다."""
@@ -1362,10 +1366,18 @@ class BossPattern:
                     laser["locked"] = True
 
             laser["t"] += dt
+            # 경고가 끝나고 실제로 발사되는 순간에만 소리를 낸다.
+            if (laser["t"] >= warn
+                    and not laser.get("sound_played", False)):
+                laser["sound_played"] = True
+                volume = laser.get("sound_volume", LASER_SOUND_VOLUME)
+                if volume > 0.0:
+                    self.game.sfx.play("laser_sound.mp3", volume)
             if laser["t"] >= warn and laser.get("self_damage") \
                     and not laser.get("damage_done", False):
                 laser["damage_done"] = True
                 self.boss.hp = max(0, self.boss.hp - laser["self_damage"])
+                self.game.sfx.play("boss_hurt.mp3", 1.0)
                 self.game.shake = max(self.game.shake, 8.0)
                 if self.boss.hp <= 0 and self.state in FINAL_STATES:
                     self._finish_final_duel()
@@ -1847,10 +1859,10 @@ class BossPattern:
             "origin": (origin_x, float(SCREEN_HEIGHT)),
             "target": target,
             "locked": False,
+            # 동시 발사일 때는 한 발만 소리를 낸다.
+            "sound_volume": (LASER_SOUND_VOLUME if play_sound else 0.0),
         })
         self.final_laser_shots += 1
-        if play_sound:
-            self.game.sfx.play("skill_sound.mp3", 0.4)
 
     def _tracked_laser_end(self, laser):
         """시작점에서 목표 방향으로 화면 길이만큼 떨어진 끝점을 돌려준다."""
@@ -1918,8 +1930,8 @@ class BossPattern:
             "target": (x, 0.0),
             "lock_before": FINAL_VERTICAL_LASER_LOCK_BEFORE,
             "locked": False,
+            "sound_volume": LASER_SOUND_VOLUME,
         })
-        self.game.sfx.play("skill_sound.mp3", 0.35)
 
     def _spawn_horizontal_laser(self):
         """첫 수직 레이저 이후 캐릭터 높이를 추적하는 수평 레이저를 예고한다."""
@@ -1936,8 +1948,8 @@ class BossPattern:
             "damage_done": True,
             "lock_before": FINAL_HORIZONTAL_LASER_LOCK_BEFORE,
             "locked": False,
+            "sound_volume": LASER_SOUND_VOLUME,
         })
-        self.game.sfx.play("skill_sound.mp3", 0.35)
 
     def _update_final_gimmicks(self, dt):
         """최종 결전 내내 미사일/수류탄/조준 에너지 볼을 주기적으로 생성한다."""
@@ -2051,8 +2063,10 @@ class BossPattern:
         self.qte_offscreen_y = QTE_OFFSCREEN_Y
         self.lasers = [
             {"t": 0.0, "y": y, "hit": False,
-             "warn": QTE_WARN_TIME, "active": QTE_LASER_TIME}
-            for y in heights
+             "warn": QTE_WARN_TIME, "active": QTE_LASER_TIME,
+             # 세 발이 동시에 발사되어도 소리는 한 번만 낸다.
+             "sound_volume": LASER_SOUND_VOLUME if index == 0 else 0.0}
+            for index, y in enumerate(heights)
         ]
         boss = self.boss
         boss.stunned = False
