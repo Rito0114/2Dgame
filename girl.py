@@ -127,7 +127,6 @@ class Girl:
     DASH_TIME = DASH_DURATION  # 대쉬 지속 시간(잔상 프레임 17개와 같다)
     AIR_DASH_DISTANCE = 1000.0 / 3.0  # 공중 대쉬 이동거리(px, 기존 500px의 2/3). 이동속도 배율을 곱한다.
     AIR_DASH_TIME = AIR_DASH_FRAME_TIME * AIR_DASH_FRAMES  # 공중 대쉬 지속 시간
-    AIR_DASH_INVULN_TIME = 1.0  # 공중 대쉬가 끝난 뒤에도 무적인 시간(초)
     DASH_END_BACK = 200.0  # 대쉬가 끝난 뒤 마지막 위치에서 왼쪽으로 옮기는 거리(px)
     DASH_INVULN_TIME = 3.0  # 대쉬가 끝난 뒤 무적 시간(초). 반투명으로 표시한다.
     DASH_COOLDOWN = 40.0  # 대쉬 재사용 대기 시간(초)
@@ -174,7 +173,6 @@ class Girl:
         self.air_dash_used = False  # 한 번 뛰어서 공중 대쉬를 이미 썼는지
         self.air_dash_timer = 0.0
         self.air_dash_speed = 0.0  # 공중 대쉬 중 가로 속도(px/초)
-        self.air_dash_invuln = 0.0  # 공중 대쉬가 끝난 뒤 무적 시간(초)
         self.combo_unlocked = False  # X 를 꾹 누르면 펀치 연속
         self.attack_held = False
         # 개발자 메뉴 옵션(무적, 스킬 쿨타임 0초).
@@ -398,8 +396,7 @@ class Girl:
         # 대쉬 중에는 무적이다.
         if (self.dev_invincible or self.event_invincible
                 or self.state == "retire" or self.invuln > 0
-                or self.dash_timer > 0 or self.dash_invuln > 0
-                or self.air_dash_timer > 0 or self.air_dash_invuln > 0):
+                or self.dash_timer > 0 or self.dash_invuln > 0):
             return False
         self.hp -= 1
         self.invuln = 1.25
@@ -502,9 +499,6 @@ class Girl:
         air_before = self.air_dash_timer
         self.air_dash_timer = max(0.0, self.air_dash_timer - dt)
         air_step = min(dt, air_before)  # 이번 프레임에 실제로 공중 대쉬한 시간
-        self.air_dash_invuln = max(0.0, self.air_dash_invuln - dt)
-        if air_before > 0.0 and self.air_dash_timer <= 0.0:
-            self.air_dash_invuln = self.AIR_DASH_INVULN_TIME
 
         attacking = self.attack_timer > 0.0
         if attacking:
