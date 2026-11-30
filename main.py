@@ -63,6 +63,7 @@ TITLE_ITEM_LABELS = {"new": "새 게임", "continue": "이어서 하기"}
 SAVE_ACTIONS = ("save", "load", "delete")
 SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
 LOADING_TIME = 1.0  # 스테이지 전환 전 가짜 로딩 화면 최소 대기 시간
+NEW_GAME_LOADING_TIME = LOADING_TIME * 2.0  # 메인 화면 → 1스테이지는 두 배 대기
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
 DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
 DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
@@ -1109,6 +1110,9 @@ class Game:
         self.save_message = ""
         self.save_message_time = 0.0
         self.loading_time = 0.0  # 가짜 로딩 화면에 머문 시간
+        self.loading_total = LOADING_TIME  # 이번 로딩 화면의 대기 시간
+        self.loading_action = "next_stage"  # "next_stage" 또는 "new_game"
+        self.loading_target_stage = None  # 로딩 후 시작할 스테이지
         # 개발자 메뉴(F11) 설정. 스테이지를 바꿔도 유지된다.
         self.dev_index = 0
         self.dev_prev_state = None
@@ -1224,10 +1228,30 @@ class Game:
         self.smoke_log = []
         pico2d.hide_cursor()
 
-    def new_game(self):
-        """메인 화면의 '새 게임': 1스테이지 처음부터 시작한다."""
+    def _start_new_game(self):
+        """1스테이지 처음부터 실제로 게임을 시작한다."""
         self.stage = 1
         self.start()
+
+    def new_game(self):
+        """메인 화면의 '새 게임': 두 배 긴 로딩 후 1스테이지부터 시작한다."""
+        if self.state == "title":
+            self.begin_new_game_transition()
+            return
+        self._start_new_game()
+
+    def begin_new_game_transition(self):
+        """타이틀에서 1스테이지로 가기 전 2초짜리 로딩 화면을 보여준다."""
+        if self.state != "title":
+            return
+        self.stage = 1
+        self.loading_target_stage = 1
+        self.loading_action = "new_game"
+        self.loading_total = NEW_GAME_LOADING_TIME
+        self.loading_time = 0.0
+        self.state = "loading"
+        self.girl.clear_keys()
+        pico2d.hide_cursor()
 
     def start_title_choice(self):
         """메인 화면에서 선택한 항목을 실행한다."""
@@ -1258,16 +1282,22 @@ class Game:
         """클리어 화면에서 R: 다음 스테이지로 넘어가기 전에 로딩 화면을 보여준다."""
         if self.state != "clear":
             return
+        self.loading_target_stage = self.stage % len(STAGES) + 1
+        self.loading_action = "next_stage"
+        self.loading_total = LOADING_TIME
         self.state = "loading"
         self.loading_time = 0.0
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
     def finish_stage_transition(self):
-        """로딩 화면에서 SPACE: 대기 시간이 지났으면 다음 스테이지를 시작한다."""
-        if self.state != "loading" or self.loading_time < LOADING_TIME:
+        """로딩 화면에서 SPACE: 대기 시간이 지났으면 목표 스테이지를 시작한다."""
+        if self.state != "loading" or self.loading_time < self.loading_total:
             return
-        self.next_stage()
+        if self.loading_action == "new_game":
+            self._start_new_game()
+        else:
+            self.next_stage()
 
     def next_stage(self):
         """클리어 후 다음 스테이지로. 마지막 스테이지 다음은 1스테이지다."""
@@ -1625,7 +1655,6 @@ class Game:
         self.final_fall_wait = -1.0
         self.shake = max(self.shake, 14.0)
         self.sfx.play("boss_hurt.mp3", 1.0)
-        self.sfx.play("bear_deathsound.mp3")
         if boss is not None:
             self.burst(boss.x, boss.y + boss.float_offset + 120,
                        (255, 200, 120), 50, 440, 1.0, 6, gravity=120)
@@ -2043,7 +2072,7 @@ class Game:
             return
         if self.state == "loading":
             # 가짜 로딩 화면: 게임 시간은 멈추고 로딩 시각만 흐른다.
-            self.loading_time = min(LOADING_TIME,
+            self.loading_time = min(self.loading_total,
                                     self.loading_time + dt)
             return
         self.time += dt
@@ -2337,7 +2366,6 @@ class Game:
         if (boss is not None and getattr(boss, "finishable", False)
                 and not self.phase3_last_story_started):
             self.shake = 12.0
-            self.sfx.play("bear_deathsound.mp3")
             self.burst(boss.x, boss.y + 140,
                        (255, 200, 120), 50, 440, 1.0, 6, gravity=120)
             self.begin_last_story()
@@ -2357,7 +2385,6 @@ class Game:
         self.state = "clear"
         self.shake = 12.0
         if defeat_effect:
-            self.sfx.play("bear_deathsound.mp3")
             boss = self.world.boss
             if boss is not None:
                 self.burst(boss.x, boss.y + 140,
@@ -3214,13 +3241,15 @@ class Game:
                        "R 키를 눌러 로딩 화면으로", (170, 200, 230), "center")
 
     def _draw_loading(self):
-        """스테이지 전환 전 1초짜리 가짜 로딩 화면."""
+        """스테이지 전환/새 게임 전 가짜 로딩 화면."""
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 11, 28, 255,
                               filled=True)
         cx, cy = WIDTH // 2, HEIGHT // 2
-        progress = min(1.0, self.loading_time / LOADING_TIME)
+        progress = min(1.0, self.loading_time / self.loading_total)
         dots = "." * (1 + int(self.loading_time * 3) % 3)
-        next_stage = self.stage % len(STAGES) + 1
+        next_stage = (self.loading_target_stage
+                      if self.loading_target_stage is not None
+                      else self.stage % len(STAGES) + 1)
 
         self.text.draw(26, cx, cy + 170, "STAGE %d" % next_stage,
                        (120, 170, 220), "center", shadow=None)
@@ -3241,14 +3270,17 @@ class Game:
                               bottom + bar_height, 120, 180, 230, 180)
 
         if progress >= 1.0:
-            label = "SPACE 키를 눌러 다음 스테이지"
+            label = ("SPACE 키를 눌러 게임 시작"
+                     if self.loading_action == "new_game"
+                     else "SPACE 키를 눌러 다음 스테이지")
             color = (255, 236, 190)
         else:
             label = "잠시만 기다려 주세요..."
             color = (130, 145, 180)
         self.text.draw(22, cx, cy - 82, label, color, "center", shadow=None)
         self.text.draw(16, cx, cy - 140,
-                       "%.1f / %.1f 초" % (self.loading_time, LOADING_TIME),
+                       "%.1f / %.1f 초" % (self.loading_time,
+                                          self.loading_total),
                        (110, 125, 160), "center", shadow=None)
 
     def _draw_gameover(self):
@@ -3395,7 +3427,7 @@ def main():
                         else:
                             game.restart_boss_phase()
                 elif game.state == "loading":
-                    # 로딩 화면에서는 1초가 지난 뒤 SPACE 로 넘어간다.
+                    # 로딩 화면에서는 정해진 대기 시간이 지난 뒤 SPACE 로 넘어간다.
                     if ev.key == sdl2.SDLK_SPACE:
                         game.finish_stage_transition()
                 elif game.state == "save_menu":

@@ -1456,7 +1456,6 @@ class BossPattern:
         boss.anim_time = 0.0
         self.game.shake = max(self.game.shake, 14.0)
         self.game.sfx.play("boss_hurt.mp3", 1.0)
-        self.game.sfx.play("bear_deathsound.mp3", 0.6)
         self._enter("phase2_down")
 
     def _state_phase2_down(self, dt):
@@ -1727,7 +1726,6 @@ class BossPattern:
         boss.anim_time = 0.0
         self.game.shake = max(self.game.shake, 16.0)
         self.game.sfx.play("boss_hurt.mp3", 1.0)
-        self.game.sfx.play("bear_deathsound.mp3", 0.7)
         self._enter("phase3_down")
 
     def _state_phase3_down(self, dt):
