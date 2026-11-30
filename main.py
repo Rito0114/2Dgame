@@ -2992,7 +2992,8 @@ class Game:
         y = HEIGHT - 116
         phase_label = ("보스  PHASE FINAL" if boss.phase_state == FINAL_PHASE
                        else "보스  PHASE %d / 3" % boss.phase)
-        self.text.draw(20, cx, y + 22, phase_label,
+        # TIME/STAGE 텍스트와 겹치지 않도록 페이즈 표시를 체력바 아래로 옮긴다.
+        self.text.draw(20, cx, y - 28, phase_label,
                        (255, 210, 170), "center")
         left, right = cx - 200, cx + 200
         pico2d.draw_rectangle(left, y - 5, right, y + 5, 40, 24, 34, 220,
@@ -3007,13 +3008,13 @@ class Game:
         for high, low in PHASE_HP_RANGES[:-1]:
             mark_x = left + 400 * low / boss.max_hp
             pico2d.draw_line(mark_x, y - 6, mark_x, y + 6, 20, 20, 28)
-        self.text.draw(16, cx, y - 28,
+        self.text.draw(16, cx, y - 52,
                        "%d / %d" % (boss.hp, boss.max_hp),
                        (240, 200, 190), "center", shadow=None)
         if (self.boss_pattern is not None
                 and self.boss_pattern.state == "phase3_barrage"):
             remain = max(0.0, PHASE3_BARRAGE_TIME - self.boss_pattern.time)
-            self.text.draw(22, cx, y - 66, "ENERGY BARRAGE  %.1f" % remain,
+            self.text.draw(22, cx, y - 90, "ENERGY BARRAGE  %.1f" % remain,
                            (180, 230, 255), "center")
 
     def _draw_fps(self, x, y, align="left"):
