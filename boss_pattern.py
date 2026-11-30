@@ -1377,11 +1377,12 @@ class BossPattern:
                     and not laser.get("damage_done", False):
                 laser["damage_done"] = True
                 self.boss.hp = max(0, self.boss.hp - laser["self_damage"])
-                self.game.sfx.play("boss_hurt.mp3", 1.0)
                 self.game.shake = max(self.game.shake, 8.0)
                 if self.boss.hp <= 0 and self.state in FINAL_STATES:
+                    # 쓰러질 때 피격음은 begin_final_fall() 에서 한 번만 낸다.
                     self._finish_final_duel()
                     return
+                self.game.sfx.play("boss_hurt.mp3", 1.0)
                 # 최종 결전 중 HP 60/30 도달: 대사를 예약한다.
                 self.schedule_final_hp60_story()
                 self.schedule_final_hp30_story()
@@ -1454,6 +1455,7 @@ class BossPattern:
         boss.stun_sheet = "retire2"
         boss.anim_time = 0.0
         self.game.shake = max(self.game.shake, 14.0)
+        self.game.sfx.play("boss_hurt.mp3", 1.0)
         self.game.sfx.play("bear_deathsound.mp3", 0.6)
         self._enter("phase2_down")
 
@@ -1724,6 +1726,7 @@ class BossPattern:
         boss.stun_sheet = "retire2"
         boss.anim_time = 0.0
         self.game.shake = max(self.game.shake, 16.0)
+        self.game.sfx.play("boss_hurt.mp3", 1.0)
         self.game.sfx.play("bear_deathsound.mp3", 0.7)
         self._enter("phase3_down")
 

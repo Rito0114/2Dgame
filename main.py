@@ -106,8 +106,6 @@ STAGE_TITLE_FADE_IN = 0.35
 STAGE_TITLE_HOLD = 1.60
 STAGE_TITLE_LARGE_SIZE = 64
 STAGE_TITLE_SMALL_SIZE = 26
-WARNING_TEXT = "WARNING"
-WARNING_SIZE = 96
 # 팝업이 뜨자마자 연속 입력으로 닫히지 않도록 짧게 입력을 막는다.
 SKILL_POPUP_INPUT_DELAY = 0.35
 
@@ -1183,7 +1181,7 @@ class Game:
                              and not self.smoke and not self.skip_story))
         self.skill_popup_time = 0.0
         # 스테이지별 오프닝을 전투 전에 보여준다. smoke/개발자 이동은 생략.
-        # 3스테이지 대사는 WARNING 직후 보스가 걸어나온 뒤에 별도로 시작한다.
+        # 3스테이지 대사는 보스가 걸어나온 뒤에 별도로 시작한다.
         show_story = (self.stage in story.STORY_BY_STAGE
                       and self.stage != 3
                       and not skip_story and not self.smoke
@@ -1277,6 +1275,9 @@ class Game:
         # 스테이지 1을 클리어하고 오면 시나리오 뒤에 스킬 안내를 띄운다.
         unlock = not was_dash and STAGES[self.stage].dash
         self.start(skill_unlock=unlock)
+        if self.stage == 3 and not self.smoke and not self.skip_story:
+            # WARNING 없이 보스 등장 연출부터 시작한다.
+            self._begin_boss_entry()
 
     def close_skill_unlock(self):
         """해금 안내 팝업을 닫고 게임을 다시 시작한다."""
@@ -1449,15 +1450,13 @@ class Game:
         self._apply_story_effect(first)
         self.girl.clear_keys()
 
-    def begin_stage_intro(self, mode=None):
-        """마지막 대사 후 UI 페이드아웃 → 제목 또는 WARNING 연출로 간다."""
+    def begin_stage_intro(self):
+        """마지막 대사 후 UI 페이드아웃 → 스테이지 제목 연출로 간다."""
         if self.state != "cutscene":
             return
         self.story.finished = True
         self.state = "stage_intro"
-        if mode is None:
-            mode = "warning" if self.story.key == "2_end" else "title"
-        self.intro_mode = mode
+        self.intro_mode = "title"
         # 대사 UI는 cutscene 에서 이미 페이드아웃됐으므로 제목 페이드인부터 시작한다.
         self.intro_time = STORY_UI_FADE_TIME
         self.girl.clear_keys()
@@ -1468,8 +1467,8 @@ class Game:
         if self.state not in ("cutscene", "stage_intro"):
             return
         if self.state == "cutscene" and self.story.key == "2_end":
-            # 엔딩 대사를 건너뛰어도 WARNING → 보스 스테이지 흐름은 유지한다.
-            self.begin_stage_intro(mode="warning")
+            # 엔딩 대사를 건너뛰어도 스테이지 2 클리어 화면은 표시한다.
+            self._show_clear_screen(defeat_effect=False)
             return
         if self.state == "cutscene" and self.story.key == "3_final_clear":
             # 마지막 대사를 건너뛰어도 스테이지는 클리어된다.
@@ -1500,12 +1499,6 @@ class Game:
             self.skill_popup_time = 0.0
         self.girl.clear_keys()
         pico2d.hide_cursor()
-
-    def enter_boss_stage(self):
-        """WARNING 연출이 끝나면 보스 스테이지로 진입한다."""
-        self.stage = 3
-        self.start(skip_story=True)
-        self._begin_boss_entry()
 
     def _begin_boss_entry(self):
         """보스가 화면 오른쪽 밖에서 걸어나와 IDLE 로 멈추게 한다."""
@@ -1630,6 +1623,7 @@ class Game:
         self.final_fall_time_scale = 1.0
         self.final_fall_wait = -1.0
         self.shake = max(self.shake, 14.0)
+        self.sfx.play("boss_hurt.mp3", 1.0)
         self.sfx.play("bear_deathsound.mp3")
         if boss is not None:
             self.burst(boss.x, boss.y + boss.float_offset + 120,
@@ -1657,8 +1651,10 @@ class Game:
         pico2d.hide_cursor()
 
     def _finish_story(self):
-        """3스테이지 대사는 제목/ WARNING 없이 바로 전투로 들어간다."""
-        if self.story.key == "3_final_clear":
+        """3스테이지 대사는 제목 없이 바로 전투로 들어간다."""
+        if self.story.key == "2_end":
+            self._show_clear_screen(defeat_effect=False)
+        elif self.story.key == "3_final_clear":
             self._clear_stage()
         elif self.story.key in (3, "3_phase2", "3_hp60", "3_hp30", "3_final",
                                 "3_gimmick", "3_last"):
@@ -1936,10 +1932,7 @@ class Game:
             self.story_input()
             return True
         if self.state == "stage_intro":
-            if self.intro_mode == "warning":
-                self.enter_boss_stage()
-            else:
-                self.finish_cutscene()
+            self.finish_cutscene()
             return True
         if self.state == "save_menu":
             if in_rect(x, y, self.save_back_rect()):
@@ -2124,10 +2117,7 @@ class Game:
         self._update_effects(dt)
         total = STORY_UI_FADE_TIME + STAGE_TITLE_FADE_IN + STAGE_TITLE_HOLD
         if self.intro_time >= total:
-            if self.intro_mode == "warning":
-                self.enter_boss_stage()
-            else:
-                self.finish_cutscene()
+            self.finish_cutscene()
 
     def _update_motes(self, dt):
         for mote in self.motes:
@@ -2343,19 +2333,26 @@ class Game:
         self.best_score = max(self.best_score, self.score)
         self.kill_count += 1
 
-    def _clear_stage(self):
-        """스테이지 클리어 화면으로 전환한다."""
-        if self.state not in ("play", "cutscene"):
-            return
+    def _show_clear_screen(self, defeat_effect=True):
+        """점수 처리는 건너뛰고 클리어 화면만 띄운다."""
         self.story.finished = True
         self.state = "clear"
-        self._award_stage_clear()
         self.shake = 12.0
-        self.sfx.play("bear_deathsound.mp3")
-        self.burst(self.world.boss.x, self.world.boss.y + 140,
-                   (255, 200, 120), 50, 440, 1.0, 6, gravity=120)
+        if defeat_effect:
+            self.sfx.play("bear_deathsound.mp3")
+            boss = self.world.boss
+            if boss is not None:
+                self.burst(boss.x, boss.y + 140,
+                           (255, 200, 120), 50, 440, 1.0, 6, gravity=120)
         self.girl.clear_keys()
         pico2d.hide_cursor()
+
+    def _clear_stage(self):
+        """보스 격파 후 점수를 주고 클리어 화면으로 전환한다."""
+        if self.state not in ("play", "cutscene"):
+            return
+        self._award_stage_clear()
+        self._show_clear_screen()
 
     def _check_coins(self):
         for coin in self.world.coins:
@@ -2740,26 +2737,19 @@ class Game:
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 0, 0, 0,
                               story.BG_DARK_ALPHA, filled=True)
 
-        # 대화 UI는 cutscene 에서 이미 사라졌다. 중앙에 제목(또는 WARNING)을 띄운다.
+        # 대화 UI는 cutscene 에서 이미 사라졌다. 중앙에 스테이지 제목을 띄운다.
         title_alpha = self._stage_title_alpha()
         if title_alpha > 0.0:
             cx, cy = WIDTH // 2, HEIGHT // 2
-            if self.intro_mode == "warning":
-                pulse = 0.66 + 0.34 * abs(math.sin(self.intro_time * 9.0))
-                alert = tuple(int(c * title_alpha * pulse)
-                              for c in (255, 74, 74))
-                self.text.draw(WARNING_SIZE, cx, cy, WARNING_TEXT,
-                               alert, "center", shadow=None)
-            else:
-                big = tuple(int(c * title_alpha) for c in (255, 222, 150))
-                small = tuple(int(c * title_alpha) for c in (232, 238, 250))
-                title, subtitle = story.stage_title(self.stage)
-                if title:
-                    self.text.draw(STAGE_TITLE_LARGE_SIZE, cx, cy + 34, title,
-                                   big, "center", shadow=None)
-                if subtitle:
-                    self.text.draw(STAGE_TITLE_SMALL_SIZE, cx, cy - 42, subtitle,
-                                   small, "center", shadow=None)
+            big = tuple(int(c * title_alpha) for c in (255, 222, 150))
+            small = tuple(int(c * title_alpha) for c in (232, 238, 250))
+            title, subtitle = story.stage_title(self.stage)
+            if title:
+                self.text.draw(STAGE_TITLE_LARGE_SIZE, cx, cy + 34, title,
+                               big, "center", shadow=None)
+            if subtitle:
+                self.text.draw(STAGE_TITLE_SMALL_SIZE, cx, cy - 42, subtitle,
+                               small, "center", shadow=None)
 
     def _draw_world(self):
         cam = self.camera
@@ -3380,10 +3370,7 @@ def main():
                 elif game.state == "stage_intro":
                     if ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN,
                                   sdl2.SDLK_ESCAPE):
-                        if game.intro_mode == "warning":
-                            game.enter_boss_stage()
-                        else:
-                            game.finish_cutscene()
+                        game.finish_cutscene()
                 elif game.state in ("clear", "gameover"):
                     # 스테이지 종료 화면에서는 R 키만 받는다.
                     if ev.key == sdl2.SDLK_r:
