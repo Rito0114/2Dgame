@@ -4,7 +4,6 @@
 SPACE 를 누르면 게임이 시작된다. 그리기만 담당하며, 키 처리는 main.py 에서 한다.
 """
 
-import math
 import os
 
 import pico2d
@@ -65,11 +64,17 @@ class Lobby:
         logo_height = LOGO_WIDTH * logo.h / logo.w
         a.blit(logo, center_x, LOGO_CENTER_Y, LOGO_WIDTH, logo_height)
 
-        blink = abs(math.sin(game.time * 2.2))
-        if blink > 0.25:
-            game.text.draw(28, center_x, PROMPT_Y,
-                           "SPACE 키를 눌러 시작",
-                           (255, 236, 190), "center")
+        # 시작 메뉴: 새 게임 / 이어서 하기
+        labels = ("새 게임", "이어서 하기")
+        for i, label in enumerate(labels):
+            y = PROMPT_Y + (1 - i) * 56
+            selected = i == game.title_index
+            color = (255, 236, 190) if selected else (150, 160, 190)
+            marker = "> " if selected else "  "
+            game.text.draw(30, center_x, y, marker + label, color, "center")
+        game.text.draw(16, center_x, PROMPT_Y - 76,
+                       "↑/↓ 선택   ENTER/클릭 확인",
+                       (120, 136, 172), "center", shadow=None)
 
         if game.best_score > 0:
             game.text.draw(18, self.width - 60, 40,

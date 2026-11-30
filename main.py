@@ -28,7 +28,7 @@ from boss import (BASIC_ATTACK_DAMAGE, Boss, FINAL_PHASE, PHASE_HP_RANGES,
                   RETIRE_DONE_TIME, SKILL_ATTACK_DAMAGE)
 from item import Coin, HeartPickup, coin_image
 from lamp import Lamp
-from lobby import Lobby
+from lobby import Lobby, PROMPT_Y as TITLE_MENU_Y
 from bomb import BombField
 import audio
 from audio import Bgm, Sfx
@@ -55,6 +55,8 @@ FPS = 60
 PAUSE_ITEMS = ("resume", "options", "save", "quit")
 PAUSE_ROW_TOP = 110  # 패널 중앙 기준 첫 항목 y
 PAUSE_ROW_GAP = 64  # 항목 세로 간격
+TITLE_ITEMS = ("new", "continue")
+TITLE_ITEM_LABELS = {"new": "새 게임", "continue": "이어서 하기"}
 SAVE_ACTIONS = ("save", "load", "delete")
 SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
@@ -1100,6 +1102,8 @@ class Game:
         self.renderer_name = ""
         self.menu_index = 0
         self.options_index = 0
+        self.title_index = 0
+        self.save_prev_state = "paused"  # 세이브 팝업을 연 곳(일시정지/타이틀)
         self.save_index = 0
         self.save_action = 0
         self.save_message = ""
@@ -1217,6 +1221,18 @@ class Game:
         self.smoke_dead = False
         self.smoke_log = []
         pico2d.hide_cursor()
+
+    def new_game(self):
+        """메인 화면의 '새 게임': 1스테이지 처음부터 시작한다."""
+        self.stage = 1
+        self.start()
+
+    def start_title_choice(self):
+        """메인 화면에서 선택한 항목을 실행한다."""
+        if TITLE_ITEMS[self.title_index] == "new":
+            self.new_game()
+        else:
+            self.open_save_menu()
 
     def restart_boss_phase(self):
         """사망 후 마지막으로 도달한 보스 페이즈부터 다시 시작한다."""
@@ -1730,20 +1746,22 @@ class Game:
             self.state = "paused"
 
     def open_save_menu(self):
-        """일시정지 메뉴에서 세이브 슬롯 화면으로 들어간다."""
-        if self.state == "paused":
+        """일시정지/메인 화면에서 세이브 슬롯 팝업을 연다."""
+        if self.state in ("paused", "title"):
+            self.save_prev_state = self.state
             self.state = "save_menu"
             self.save_index = 0
-            self.save_action = 0
+            self.save_action = 1 if self.save_prev_state == "title" else 0
             self.save_message = ""
             self.save_message_time = 0.0
             pico2d.show_cursor()
 
     def close_save_menu(self):
-        """세이브 화면을 닫고 일시정지 메뉴로 돌아간다."""
+        """세이브 팝업을 닫고 연 곳으로 돌아간다."""
         if self.state == "save_menu":
-            self.state = "paused"
-            self.menu_index = PAUSE_ITEMS.index("save")
+            self.state = self.save_prev_state
+            if self.state == "paused":
+                self.menu_index = PAUSE_ITEMS.index("save")
             pico2d.show_cursor()
 
     def _set_save_message(self, message):
@@ -1756,6 +1774,10 @@ class Game:
             return
         slot = self.save_index
         action = SAVE_ACTIONS[self.save_action] if action is None else action
+        if action == "save" and self.save_prev_state == "title":
+            # 타이틀에서는 저장할 게임이 아직 없다.
+            self._set_save_message("새 게임을 시작한 뒤 저장할 수 있습니다.")
+            return
         if action == "save":
             ok = self.save_game(slot)
             self._set_save_message(
@@ -1799,6 +1821,11 @@ class Game:
             return lx.value, HEIGHT - ly.value
         except Exception:
             return int(ev.x), HEIGHT - int(ev.y)
+
+    def title_item_rects(self):
+        cx = WIDTH // 2
+        return [(cx - 150, TITLE_MENU_Y + (1 - i) * 56 - 20, 300, 40)
+                for i in range(len(TITLE_ITEMS))]
 
     def pause_item_rects(self):
         cx, cy = WIDTH // 2, HEIGHT // 2
@@ -1845,7 +1872,11 @@ class Game:
     def handle_mouse_hover(self, ev):
         """메뉴 위에 마우스를 올리면 해당 항목을 선택한다."""
         x, y = self._mouse_pos(ev)
-        if self.state == "save_menu":
+        if self.state == "title":
+            idx = hit_index(self.title_item_rects(), x, y)
+            if idx is not None:
+                self.title_index = idx
+        elif self.state == "save_menu":
             for row in range(save.SLOT_COUNT):
                 for action, rect in enumerate(self.save_action_rects(row)):
                     if in_rect(x, y, rect):
@@ -1873,6 +1904,12 @@ class Game:
     def handle_mouse_click(self, ev):
         """메뉴 항목을 클릭한다. False 를 돌려주면 게임 종료 요청."""
         x, y = self._mouse_pos(ev)
+        if self.state == "title":
+            idx = hit_index(self.title_item_rects(), x, y)
+            if idx is not None:
+                self.title_index = idx
+                self.start_title_choice()
+            return True
         if self.state == "boss_entry":
             self.skip_boss_entry()
             return True
@@ -2536,11 +2573,16 @@ class Game:
 
         self.world.draw_background(self.camera, self.time, self.shake_x)
 
-        if self.state == "title" or (self.state == "dev_menu"
-                                     and self.dev_prev_state == "title"):
+        if (self.state == "title"
+                or (self.state in ("dev_menu", "save_menu")
+                    and getattr(self, "dev_prev_state", None) == "title")
+                or (self.state == "save_menu"
+                    and self.save_prev_state == "title")):
             self.lobby.draw(self, art())
             if self.state == "dev_menu":
                 self._draw_dev_menu()
+            elif self.state == "save_menu":
+                self._draw_save_menu()
             return
 
         zoom = max(self.qte_zoom, self.final_fall_zoom)
@@ -3019,7 +3061,8 @@ class Game:
             for action, rect in enumerate(self.save_action_rects(i)):
                 rx, ry, rw, rh = rect
                 active = i == self.save_index and action == self.save_action
-                enabled = (action == 0 or data is not None)
+                enabled = ((action == 0 and self.save_prev_state != "title")
+                           or (action > 0 and data is not None))
                 fill = ((90, 170, 230, 240) if active
                         else (52, 66, 96, 230) if enabled
                         else (34, 40, 55, 170))
@@ -3206,7 +3249,7 @@ def main():
         force_software_renderer()
 
     pico2d.open_canvas(WIDTH, HEIGHT)
-    pico2d.hide_cursor()
+    pico2d.show_cursor()  # 타이틀 메뉴에서 마우스를 쓴다. 게임 시작 시 숨겨진다.
     pico2d.hide_lattice()
     enable_alpha_blending()
     patch_draw_primitives()
@@ -3355,9 +3398,14 @@ def main():
                     if game.girl.handle_event(ev):
                         game.sfx.play("skill_sound.mp3")
                 elif game.state == "title":
-                    if ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN,
-                                  sdl2.SDLK_r):
-                        game.start()
+                    if ev.key == sdl2.SDLK_UP:
+                        game.title_index = (game.title_index - 1) % len(TITLE_ITEMS)
+                    elif ev.key == sdl2.SDLK_DOWN:
+                        game.title_index = (game.title_index + 1) % len(TITLE_ITEMS)
+                    elif ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN):
+                        game.start_title_choice()
+                    elif ev.key == sdl2.SDLK_r:
+                        game.new_game()
             elif ev.type == sdl2.SDL_KEYUP:
                 if game.state == "play":
                     game.girl.handle_event(ev)
