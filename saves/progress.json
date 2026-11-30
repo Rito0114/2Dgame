@@ -1,0 +1,13 @@
+{
+  "exp": 30000,
+  "coins": 150,
+  "upgrades": {
+    "damage": 3,
+    "jump": 5,
+    "speed": 5
+  },
+  "skills": {
+    "air_dash": true,
+    "combo": true
+  }
+}

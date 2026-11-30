@@ -26,8 +26,9 @@ SHEET_FILES = {
     "hit": os.path.join("sprites", "girl", "hit_sprite.png"),
     "retire": os.path.join("sprites", "girl", "retire_sprite2.png"),
     "run": os.path.join("sprites", "girl", "run_sprite4.png"),
+    "air_dash": os.path.join("sprites", "girl", "dash.png"),
 }
-# 시트별 (열 수, 행 수). 대부분 5x2 이고, 달리기는 20프레임(5x4)이다.
+# 시트별 (열 수, 행 수). 대부분 5x2 이고, 달리기는 20프레임(5x4), 공중 대쉬는 10프레임(10x1)이다.
 SHEET_GRID = {
     "idle": (5, 2),
     "idle2": (5, 1),
@@ -36,12 +37,13 @@ SHEET_GRID = {
     "hit": (5, 2),
     "retire": (5, 2),
     "run": (5, 4),
+    "air_dash": (10, 1),
 }
 
 # 화면에 그릴 때 크기(원본 307x512 셀을 0.38배로 축소)
 SCALE = 0.38
 # 달리기 시트는 머리가 상대적으로 커서, 화면에서 머리 폭이 대기 자세와 같도록 줄인다.
-SHEET_SCALE = {"run": 0.531, "idle2": 0.46, "attack": 0.48, "retire": 0.44}
+SHEET_SCALE = {"run": 0.531, "idle2": 0.46, "attack": 0.48, "retire": 0.44, "air_dash": 0.6}
 # 공격(attack_sprite2.png, 5x2) 프레임마다 발바닥이 셀 아래쪽에서 떨어진 높이(원본 px)
 ATTACK2_PAD = (29, 31, 32, 32, 32, 43, 43, 41, 40, 40)
 # 대기 애니메이션(idle_sprite2.png, 5프레임)은 1 2 3 4 5 4 3 2 를 무한 반복한다.
@@ -60,6 +62,7 @@ FOOT_PAD = {
     "attack": 36,
     "hit": 40,
     "retire": 48,
+    "air_dash": 84,  # dash.png 셀(426px) 아래에서 발바닥까지의 거리(원본 px)
 }
 # 사망 모션은 몸이 바닥으로 내려앉는 동작이라, 프레임마다 가장 낮은 픽셀이
 # 정확히 발밑 좌표에 오도록 맞춰야 땅에 뜨거나 파묻히지 않는다.
@@ -67,6 +70,9 @@ FOOT_PAD = {
 RETIRE2_PAD = (29, 29, 32, 26, 26, 56, 57, 56, 54, 51)
 # 달리기 프레임마다 발바닥이 셀 아래쪽에서 떨어진 높이(원본 px). 발이 땅에 붙도록 보정한다.
 RUN_PAD = (9, 13, 8, 8, 8, 11, 10, 9, 9, 8, 9, 13, 8, 8, 8, 12, 11, 10, 10, 9)
+# 공중 대쉬 애니메이션(dash.png, 10프레임)의 프레임 길이(초). Q 대쉬와 별개의 스킬이다.
+AIR_DASH_FRAME_TIME = 0.04
+AIR_DASH_FRAMES = 10
 
 LEFT_KEYS = {sdl2.SDLK_LEFT}
 RIGHT_KEYS = {sdl2.SDLK_RIGHT}
@@ -119,6 +125,8 @@ class Girl:
     DROP_SPEED = 260.0  # 아래 점프를 시작할 때 주는 하강 속도
     DASH_SPEED = 900.0  # 대쉬 속도
     DASH_TIME = DASH_DURATION  # 대쉬 지속 시간(잔상 프레임 17개와 같다)
+    AIR_DASH_DISTANCE = 500.0  # 공중 대쉬 이동거리(px). 이동속도 업그레이드 배율을 곱한다.
+    AIR_DASH_TIME = AIR_DASH_FRAME_TIME * AIR_DASH_FRAMES  # 공중 대쉬 지속 시간
     DASH_END_BACK = 200.0  # 대쉬가 끝난 뒤 마지막 위치에서 왼쪽으로 옮기는 거리(px)
     DASH_INVULN_TIME = 3.0  # 대쉬가 끝난 뒤 무적 시간(초). 반투명으로 표시한다.
     DASH_COOLDOWN = 40.0  # 대쉬 재사용 대기 시간(초)
@@ -158,6 +166,15 @@ class Girl:
         self.dash_invuln = 0.0
         # 대쉬 스킬 해금 여부. 1스테이지에서는 잠겨 있다(스테이지가 정한다).
         self.dash_unlocked = True
+        # 영구 업그레이드/상점 스킬(progress.json). 스테이지 시작 때 Game 이 채운다.
+        self.jump_scale = 1.0
+        self.speed_scale = 1.0
+        self.air_dash_unlocked = False  # 공중 스페이스 대쉬(상점에서 구매)
+        self.air_dash_used = False  # 한 번 뛰어서 공중 대쉬를 이미 썼는지
+        self.air_dash_timer = 0.0
+        self.air_dash_speed = 0.0  # 공중 대쉬 중 가로 속도(px/초)
+        self.combo_unlocked = False  # X 를 꾹 누르면 펀치 연속
+        self.attack_held = False
         # 개발자 메뉴 옵션(무적, 스킬 쿨타임 0초).
         self.dev_invincible = False
         self.dev_no_cooldown = False
@@ -220,6 +237,8 @@ class Girl:
             self.vx = 0.0
             self.attack_timer = 0.0
             self.dash_timer = 0.0
+            self.air_dash_timer = 0.0
+            self.attack_held = False
         self.input_locked = bool(locked)
 
     def handle_event(self, event):
@@ -239,9 +258,14 @@ class Girl:
                 # 아래 화살표를 누른 채 스페이스를 누르면 단방향 발판을 통과해 떨어진다.
                 if "down" in self.keys:
                     self.drop_request = True
+                # 공중에서 누르면 공중 대쉬(한 번 뛸 때 한 번).
+                if self.request_air_dash():
+                    return True
             elif key in DASH_KEYS:
                 return self.request_dash()
             elif key in ATTACK_KEYS:
+                if key == sdl2.SDLK_x:
+                    self.attack_held = True
                 self.request_attack()
         elif event.type == sdl2.SDL_KEYUP:
             key = event.key
@@ -253,11 +277,32 @@ class Girl:
                 self.keys.discard("down")
             elif key in JUMP_KEYS:
                 self.jump_held = False
+            elif key == sdl2.SDLK_x:
+                self.attack_held = False
 
     def clear_keys(self):
         self.keys.clear()
         self.jump_held = False
         self.drop_request = False
+        self.attack_held = False
+
+    def request_air_dash(self):
+        """공중에서 한 번만 앞으로 돌진한다. 착지하면 다시 쓸 수 있다."""
+        if self.input_locked or not self.air_dash_unlocked:
+            return False
+        if self.on_ground or self.air_dash_used:
+            return False
+        if self.state in ("retire", "hit") or self.hit_stun > 0:
+            return False
+        if self.dash_timer > 0 or self.air_dash_timer > 0:
+            return False
+        self.air_dash_used = True
+        self.air_dash_timer = self.AIR_DASH_TIME
+        self.air_dash_speed = (self.AIR_DASH_DISTANCE * self.speed_scale
+                               / self.AIR_DASH_TIME)
+        self.attack_timer = 0.0
+        self.anim_time = 0.0
+        return True
 
     def request_attack(self):
         if self.input_locked:
@@ -349,7 +394,8 @@ class Girl:
         # 대쉬 중에는 무적이다.
         if (self.dev_invincible or self.event_invincible
                 or self.state == "retire" or self.invuln > 0
-                or self.dash_timer > 0 or self.dash_invuln > 0):
+                or self.dash_timer > 0 or self.dash_invuln > 0
+                or self.air_dash_timer > 0):
             return False
         self.hp -= 1
         self.invuln = 1.25
@@ -447,6 +493,11 @@ class Girl:
             self.x += lead_offset(LAST_FRAME_ELAPSED, self.facing) - self.DASH_END_BACK * self.facing
             self.dash_invuln = self.DASH_INVULN_TIME
         self.dash_cooldown = max(0.0, self.dash_cooldown - dt)
+        if self.on_ground:
+            self.air_dash_used = False
+        air_before = self.air_dash_timer
+        self.air_dash_timer = max(0.0, self.air_dash_timer - dt)
+        air_step = min(dt, air_before)  # 이번 프레임에 실제로 공중 대쉬한 시간
 
         attacking = self.attack_timer > 0.0
         if attacking:
@@ -455,6 +506,11 @@ class Girl:
             if self.attack_timer <= 0.0:
                 self.attack_timer = 0.0
                 attacking = False
+        # 연속공격: X 를 누르고 있으면 펀치가 끝날 때마다 다시 나간다.
+        if (self.combo_unlocked and self.attack_held and not attacking
+                and not self.input_locked):
+            self.request_attack()
+            attacking = self.attack_timer > 0.0
 
         # --- 좌우 이동 -------------------------------------------------
         # 입력 잠금 중에는 방향키를 무시한다. vx 자체는 유지해서 기믹이
@@ -466,7 +522,9 @@ class Girl:
             elif "right" in self.keys and "left" not in self.keys:
                 direction = 1
 
-        if self.dash_timer > 0.0:
+        if air_before > 0.0:
+            self.vx = self.facing * self.air_dash_speed * air_step / dt
+        elif self.dash_timer > 0.0:
             self.vx = self.facing * self.DASH_SPEED
         elif self.hit_stun > 0.0:
             self.vx = self._approach(self.vx, 0.0, 1800.0 * dt)
@@ -474,7 +532,7 @@ class Girl:
             if direction:
                 self.facing = direction
             control = 0.55 if attacking else 1.0
-            target = direction * self.SPEED * control
+            target = direction * self.SPEED * self.speed_scale * control
             accel = self.ACCEL if direction else self.FRICTION
             self.vx = self._approach(self.vx, target, accel * dt)
 
@@ -498,7 +556,7 @@ class Girl:
 
         if (not self.input_locked and self.hit_stun <= 0.0
                 and self.jump_buffer > 0.0 and self.coyote > 0.0):
-            self.vy = self.JUMP_V
+            self.vy = self.JUMP_V * self.jump_scale
             self.on_ground = False
             self.coyote = 0.0
             self.jump_buffer = 0.0
@@ -526,6 +584,10 @@ class Girl:
                 self.x = platform.right + self.HITBOX_W * 0.5
             else:
                 continue
+            self.vx = 0.0
+
+        # 공중 대쉬가 끝나는 프레임에는 남은 속도를 버려서 거리가 정확히 맞게 한다.
+        if air_before > 0.0 and self.air_dash_timer <= 0.0:
             self.vx = 0.0
 
         # --- Y 이동 및 바닥/천장 충돌 ----------------------------------
@@ -578,7 +640,9 @@ class Girl:
         self.x = max(self.limit_left, min(self.limit_right, self.x))
 
         # --- 애니메이션 상태 -------------------------------------------
-        if self.dash_timer > 0.0:
+        if self.air_dash_timer > 0.0:
+            desired = "air_dash"
+        elif self.dash_timer > 0.0:
             desired = "dash"
         elif self.hit_stun > 0.0:
             desired = "hit"
@@ -619,6 +683,8 @@ class Girl:
             if self.vy > 0.0:
                 return min(int(t / 0.06), 4)
             return 5 + min(int(t / 0.08), 4)
+        if self.state == "air_dash":
+            return min(int(t / AIR_DASH_FRAME_TIME), AIR_DASH_FRAMES - 1)
         if self.state == "attack":
             return min(int(t / 0.055), 9)
         if self.state == "hit":
@@ -632,7 +698,7 @@ class Girl:
             return self.state
         if self.state == "idle":
             return "idle2"
-        if self.state in ("attack", "hit", "retire"):
+        if self.state in ("attack", "hit", "retire", "air_dash"):
             return self.state
         return "idle2"
 

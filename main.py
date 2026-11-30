@@ -43,6 +43,8 @@ from boss_pattern import (BossPattern, FINAL_FLOAT_HEIGHT, QTE_INPUT_TIME,
                           PHASE3_BARRAGE_TIME)
 import story
 import save
+import score_file
+import progress
 
 WIDTH, HEIGHT = 1280, 720
 GROUND = 140
@@ -58,13 +60,20 @@ PAUSE_ITEM_LABELS = {"resume": "계속하기", "options": "옵션",
                      "quit": "게임 종료"}
 PAUSE_ROW_TOP = 110  # 패널 중앙 기준 첫 항목 y
 PAUSE_ROW_GAP = 64  # 항목 세로 간격
-TITLE_ITEMS = ("new", "continue", "quit")
+TITLE_ITEMS = ("new", "continue", "upgrade", "quit")
 TITLE_ITEM_LABELS = {"new": "새 게임", "continue": "이어서 하기",
-                     "quit": "게임 종료"}
+                     "upgrade": "업그레이드", "quit": "게임 종료"}
+# 업그레이드 페이지 항목: 데미지/점프력/이동속도(EXP), 대쉬/연속공격(COIN), 뒤로.
+UPGRADE_ITEMS = ("damage", "jump", "speed", "air_dash", "combo", "back")
+UPGRADE_LABELS = {"damage": "데미지 증가", "jump": "점프력 증가",
+                  "speed": "이동속도 증가", "air_dash": "대쉬 (공중 스페이스)",
+                  "combo": "연속공격 (X 꾹 누르기)", "back": "뒤로"}
 SAVE_ACTIONS = ("save", "load", "delete")
 SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
 LOADING_TIME = 1.0  # 스테이지 전환 전 가짜 로딩 화면 최소 대기 시간
 NEW_GAME_LOADING_TIME = LOADING_TIME  # 메인 화면 → 1스테이지도 1초 대기
+BOSS_RESULT_SCORE = 30000  # 보스 스테이지 결과창에 표시하는 점수
+BOSS_RESULT_COINS = 150  # 보스 스테이지 결과창에 표시하는 코인
 OPTION_ITEMS = ("bgm", "sfx", "mute", "back")
 DEV_ITEMS = ("invincible", "free_stage", "no_cooldown", "boss_phase")
 DEV_BOSS_PHASES = ("phase1", "gimmick", "phase2", "move_right",
@@ -1106,6 +1115,11 @@ class Game:
         self.options_index = 0
         self.title_index = 0
         self.quit_requested = False
+        self.progress = progress.load()
+        self.damage_bonus = 0
+        self.upgrade_index = 0
+        self.upgrade_message = ""
+        self.upgrade_prev_state = "title"
         self.save_prev_state = "paused"  # 세이브 팝업을 연 곳(일시정지/타이틀)
         self.save_index = 0
         self.save_action = 0
@@ -1175,6 +1189,7 @@ class Game:
         self.girl.dash_unlocked = self.world.spec.dash
         self.girl.dev_invincible = self.dev_invincible
         self.girl.dev_no_cooldown = self.dev_no_cooldown
+        self.apply_progress()
         self.girl.invuln = 0.0  # 시작할 때 깜빡이지 않도록
         self.bombs = BombField(self.world.ground_spans, sky_y=HEIGHT + 60,
                                ground_y=STAND_Y, enabled=self.world.spec.bombs)
@@ -1233,6 +1248,7 @@ class Game:
     def _start_new_game(self):
         """1스테이지 처음부터 실제로 게임을 시작한다."""
         self.stage = 1
+        score_file.reset()
         self.start()
 
     def new_game(self):
@@ -1262,6 +1278,8 @@ class Game:
             self.new_game()
         elif choice == "continue":
             self.open_save_menu()
+        elif choice == "upgrade":
+            self.open_upgrade()
         else:
             self.quit_requested = True
 
@@ -1941,6 +1959,10 @@ class Game:
             idx = hit_index(self.title_item_rects(), x, y)
             if idx is not None:
                 self.title_index = idx
+        elif self.state == "upgrade":
+            idx = hit_index(self.upgrade_item_rects(), x, y)
+            if idx is not None:
+                self.upgrade_index = idx
         elif self.state == "save_menu":
             for row in range(save.SLOT_COUNT):
                 for action, rect in enumerate(self.save_action_rects(row)):
@@ -1975,6 +1997,18 @@ class Game:
                 self.title_index = idx
                 self.start_title_choice()
             return not self.quit_requested
+        if self.state == "upgrade":
+            idx = hit_index(self.upgrade_item_rects(), x, y)
+            if idx is not None:
+                self.upgrade_index = idx
+                self.activate_upgrade()
+            return True
+        if self.state == "result":
+            self.begin_result_summary()
+            return True
+        if self.state == "summary":
+            self.return_from_summary()
+            return True
         if self.state == "boss_entry":
             self.skip_boss_entry()
             return True
@@ -2087,6 +2121,8 @@ class Game:
         if self.state == "title":
             if self.smoke and self.time > 0.7:
                 self.start()
+            return
+        if self.state == "upgrade":
             return
 
         if self.state in ("paused", "options"):
@@ -2353,7 +2389,7 @@ class Game:
         if (boss is not None and boss.alive
                 and boss.last_attack != self.girl.attack_id
                 and overlaps(*hitbox, *boss.rect())):
-            if boss.hurt(BASIC_ATTACK_DAMAGE):
+            if boss.hurt(BASIC_ATTACK_DAMAGE + self.damage_bonus):
                 self.sfx.play("boss_hurt.mp3", 1.0)
                 self.score += 100
                 self.shake = max(self.shake, 6.0)
@@ -2383,6 +2419,23 @@ class Game:
         self.score += self.clear_bonus + 500
         self.best_score = max(self.best_score, self.score)
         self.kill_count += 1
+        self._record_stage_result()
+
+    def _record_stage_result(self):
+        """스테이지 결과를 점수 기록(score.json)과 EXP/COIN 지갑(progress.json)에 더한다."""
+        score_file.record_stage(self.stage, self.score, self.coin_count)
+        self.progress = progress.add_earnings(self.score, self.coin_count)
+
+    def apply_progress(self):
+        """영구 업그레이드와 스킬을 이번 판의 캐릭터에 적용한다."""
+        self.progress = progress.load()
+        up = self.progress["upgrades"]
+        skills = self.progress["skills"]
+        self.girl.jump_scale = progress.jump_velocity_scale(up["jump"])
+        self.girl.speed_scale = progress.speed_scale(up["speed"])
+        self.damage_bonus = progress.damage_bonus(up["damage"])
+        self.girl.air_dash_unlocked = skills["air_dash"]
+        self.girl.combo_unlocked = skills["combo"]
 
     def _show_clear_screen(self, defeat_effect=True):
         """점수 처리는 건너뛰고 클리어 화면만 띄운다."""
@@ -2401,8 +2454,43 @@ class Game:
         """보스 격파 후 점수를 주고 클리어 화면으로 전환한다."""
         if self.state not in ("play", "cutscene"):
             return
+        if self.stage == 3:
+            self._finish_boss_stage()
+            return
         self._award_stage_clear()
         self._show_clear_screen()
+
+    def _finish_boss_stage(self):
+        """보스 격파: 고정 점수/코인으로 결과창을 띄운다."""
+        self.score = BOSS_RESULT_SCORE
+        self.coin_count = BOSS_RESULT_COINS
+        self.best_score = max(self.best_score, self.score)
+        self.kill_count += 1
+        self._record_stage_result()
+        self._show_clear_screen()
+        self.state = "result"
+
+    def begin_result_summary(self):
+        """보스 결과창에서 SPACE: 1~3스테이지 합산 결과를 보여준다."""
+        if self.state == "result":
+            self.state = "summary"
+
+    def return_from_summary(self):
+        """합산 결과창에서 SPACE: 메인 화면으로 돌아간다."""
+        if self.state != "summary":
+            return
+        self.bgm.stop()
+        self.state = "title"
+        self.title_index = 0
+        self.girl.clear_keys()
+        self.girl.set_input_lock(False)
+        self.girl.event_invincible = False
+        pico2d.show_cursor()
+
+    def total_result(self):
+        """JSON 기록에 누적된 전체 점수와 코인."""
+        data = score_file.load()
+        return data["score"], data["coins"]
 
     def _check_coins(self):
         for coin in self.world.coins:
@@ -2476,9 +2564,10 @@ class Game:
                     and self.girl.prev_y >= by + bh - 16
                     and self.girl.y <= by + bh + 34
                 )
-                if self.girl.dash_timer > 0.0 or stomp:
-                    damage = (SKILL_ATTACK_DAMAGE if self.girl.dash_timer > 0.0
-                              else BASIC_ATTACK_DAMAGE)
+                # 공중 대쉬는 피해를 주지 않는다. Q 대쉬와 밟기는 피해를 준다.
+                if (self.girl.dash_timer > 0.0 or stomp) and self.girl.air_dash_timer <= 0.0:
+                    damage = ((SKILL_ATTACK_DAMAGE if self.girl.dash_timer > 0.0
+                               else BASIC_ATTACK_DAMAGE) + self.damage_bonus)
                     if boss.hurt(damage):
                         self.sfx.play("punch_sound.mp3", 0.4)
                         self.sfx.play("boss_hurt.mp3", 1.0)
@@ -2496,6 +2585,9 @@ class Game:
                 continue
             ex, ey, ew, eh = enemy.rect()
             if not overlaps(gx, gy, gw, gh, ex, ey, ew, eh):
+                continue
+            if self.girl.air_dash_timer > 0.0:
+                # 공중 대쉬 중에는 적을 죽이지 않고, 적의 피해도 받지 않는다(무적).
                 continue
             if self.girl.dash_timer > 0.0:
                 # 대쉬 중에 닿은 적은 바로 사망한다.
@@ -2637,6 +2729,112 @@ class Game:
                   and self.boss_pattern.is_gimmick_active())
         scenery.set_red_gimmick(active, self.time)
 
+    def open_upgrade(self):
+        """메인 화면의 '업그레이드': 업그레이드 페이지를 연다."""
+        if self.state != "title":
+            return
+        self.progress = progress.load()
+        self.upgrade_index = 0
+        self.upgrade_message = ""
+        self.upgrade_prev_state = "title"
+        self.state = "upgrade"
+        pico2d.show_cursor()
+
+    def close_upgrade(self):
+        if self.state != "upgrade":
+            return
+        self.state = self.upgrade_prev_state
+        pico2d.show_cursor()
+
+    def move_upgrade(self, step):
+        self.upgrade_index = (self.upgrade_index + step) % len(UPGRADE_ITEMS)
+        self.upgrade_message = ""
+
+    def activate_upgrade(self):
+        """선택한 항목을 산다: 업그레이드는 EXP, 스킬은 COIN."""
+        item = UPGRADE_ITEMS[self.upgrade_index]
+        if item == "back":
+            self.close_upgrade()
+            return
+        if item in progress.UPGRADES:
+            level = self.progress["upgrades"][item]
+            if progress.upgrade_cost(item, level) is None:
+                self.upgrade_message = "최대 레벨입니다"
+                return
+            data, ok = progress.buy_upgrade(item)
+            self.upgrade_message = ("업그레이드했습니다" if ok
+                                    else "EXP 가 부족합니다")
+        else:
+            if self.progress["skills"][item]:
+                self.upgrade_message = "이미 해금되어 있습니다"
+                return
+            data, ok = progress.buy_skill(item)
+            self.upgrade_message = ("해금했습니다" if ok
+                                    else "COIN 이 부족합니다")
+        self.progress = data
+
+    def upgrade_item_rects(self):
+        cx, cy = WIDTH // 2, HEIGHT // 2
+        top = cy + 160
+        return [(cx - 330, top - i * 60 - 22, 660, 44)
+                for i in range(len(UPGRADE_ITEMS))]
+
+    def _upgrade_value(self, item):
+        up = self.progress["upgrades"]
+        skills = self.progress["skills"]
+        if item in progress.UPGRADES:
+            level = up[item]
+            max_level = progress.UPGRADES[item]["max_level"]
+            if item == "damage":
+                effect = "데미지 +%d" % progress.damage_bonus(level)
+            else:
+                effect = "x%.1f" % progress.speed_scale(level)
+            cost = progress.upgrade_cost(item, level)
+            tail = "MAX" if cost is None else "%d EXP" % cost
+            return "Lv %d / %d  %s   %s" % (level, max_level, effect, tail)
+        if item in progress.SKILLS:
+            if skills[item]:
+                return "해금됨"
+            return "%d COIN" % progress.SKILLS[item]
+        return ""
+
+    def _draw_wallet(self, x, y):
+        """왼쪽 위의 EXP(스코어)와 COIN 표시."""
+        self.text.draw(24, x, y, "EXP : %d" % self.progress["exp"],
+                       (255, 220, 150), align="left")
+        self.text.draw(24, x, y - 34, "COIN : %d" % self.progress["coins"],
+                       (240, 220, 150), align="left")
+
+    def _draw_upgrade(self):
+        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 11, 28, 255,
+                              filled=True)
+        cx = WIDTH // 2
+        self._draw_wallet(40, HEIGHT - 40)
+        self.text.draw(48, cx, HEIGHT - 110, "UPGRADE",
+                       (130, 250, 225), "center")
+        for i, (item, rect) in enumerate(zip(UPGRADE_ITEMS,
+                                             self.upgrade_item_rects())):
+            x, y, w, h = rect
+            selected = i == self.upgrade_index
+            if selected:
+                pico2d.draw_rectangle(x, y, x + w, y + h, 40, 50, 80, 220,
+                                      filled=True)
+            color = (255, 236, 190) if selected else (150, 160, 190)
+            marker = "> " if selected else "  "
+            row_y = y + h * 0.5
+            self.text.draw(24, x + 16, row_y, marker + UPGRADE_LABELS[item],
+                           color, align="left")
+            if item != "back":
+                self.text.draw(20, x + w - 16, row_y, self._upgrade_value(item),
+                               (220, 228, 250) if selected else (140, 150, 180),
+                               align="right")
+        if self.upgrade_message:
+            self.text.draw(22, cx, HEIGHT // 2 - 200, self.upgrade_message,
+                           (255, 236, 190), "center")
+        self.text.draw(16, cx, HEIGHT // 2 - 250,
+                       "↑/↓ 선택   ENTER/클릭 구매   ESC 뒤로",
+                       (120, 136, 172), "center", shadow=None)
+
     def draw(self):
         self.shake_x = random.uniform(-self.shake, self.shake) * 0.6
 
@@ -2654,6 +2852,10 @@ class Game:
 
         if self.state == "loading":
             self._draw_loading()
+            return
+
+        if self.state == "upgrade":
+            self._draw_upgrade()
             return
 
         self._update_pillar_red()
@@ -2694,6 +2896,10 @@ class Game:
             self._draw_skill_unlock()
         elif self.state == "clear":
             self._draw_clear()
+        elif self.state == "result":
+            self._draw_result()
+        elif self.state == "summary":
+            self._draw_summary()
         elif self.state == "gameover":
             self._draw_gameover()
 
@@ -3255,6 +3461,48 @@ class Game:
         self.text.draw(20, WIDTH // 2, HEIGHT // 2 - 126,
                        "R 키를 눌러 로딩 화면으로", (170, 200, 230), "center")
 
+    def _draw_result(self):
+        """보스 스테이지 결과창."""
+        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 175,
+                              filled=True)
+        self.text.draw(56, WIDTH // 2, HEIGHT // 2 + 120,
+                       "BOSS CLEAR!", (255, 210, 170), "center")
+        self.text.draw(30, WIDTH // 2, HEIGHT // 2 + 20,
+                       "SCORE  %06d" % self.score, (245, 245, 255), "center")
+        self.text.draw(30, WIDTH // 2, HEIGHT // 2 - 40,
+                       "COIN  x %03d" % self.coin_count, (240, 220, 150),
+                       "center")
+        self.text.draw(20, WIDTH // 2, HEIGHT // 2 - 126,
+                       "SPACE 키를 눌러 전체 결과 보기", (170, 200, 230),
+                       "center")
+
+    def _draw_summary(self):
+        """1~3스테이지 점수와 코인을 합산해서 보여준다."""
+        pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 10, 24, 190,
+                              filled=True)
+        cx = WIDTH // 2
+        self.text.draw(48, cx, HEIGHT - 110, "RESULT",
+                       (130, 250, 225), "center")
+        rows = []
+        stages = score_file.load()["stages"]
+        for stage in range(1, len(STAGES) + 1):
+            record = stages.get(str(stage), {})
+            score = int(record.get("score", 0))
+            coins = int(record.get("coins", 0))
+            rows.append("STAGE %d    SCORE %06d    COIN x %03d"
+                        % (stage, score, coins))
+        for i, row in enumerate(rows):
+            self.text.draw(26, cx, HEIGHT // 2 + 60 - i * 56, row,
+                           (225, 235, 250), "center")
+        total_score, total_coins = self.total_result()
+        self.text.draw(34, cx, HEIGHT // 2 - 130,
+                       "TOTAL  SCORE %06d    COIN x %03d"
+                       % (total_score, total_coins),
+                       (255, 236, 190), "center")
+        self.text.draw(20, cx, HEIGHT // 2 - 220,
+                       "SPACE 키를 눌러 메인 화면으로", (170, 200, 230),
+                       "center")
+
     def _draw_loading(self):
         """스테이지 전환/새 게임 전 가짜 로딩 화면."""
         pico2d.draw_rectangle(0, 0, WIDTH, HEIGHT, 8, 11, 28, 255,
@@ -3430,6 +3678,12 @@ def main():
                     if ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN,
                                   sdl2.SDLK_ESCAPE):
                         game.finish_cutscene()
+                elif game.state == "result":
+                    if ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN):
+                        game.begin_result_summary()
+                elif game.state == "summary":
+                    if ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN):
+                        game.return_from_summary()
                 elif game.state in ("clear", "gameover"):
                     # 스테이지 종료 화면에서는 R 키만 받는다.
                     if ev.key == sdl2.SDLK_r:
@@ -3517,6 +3771,15 @@ def main():
                 elif game.state == "play":
                     if game.girl.handle_event(ev):
                         game.sfx.play("skill_sound.mp3")
+                elif game.state == "upgrade":
+                    if ev.key == sdl2.SDLK_UP:
+                        game.move_upgrade(-1)
+                    elif ev.key == sdl2.SDLK_DOWN:
+                        game.move_upgrade(1)
+                    elif ev.key in (sdl2.SDLK_SPACE, sdl2.SDLK_RETURN):
+                        game.activate_upgrade()
+                    elif ev.key in (sdl2.SDLK_ESCAPE, sdl2.SDLK_BACKSPACE):
+                        game.close_upgrade()
                 elif game.state == "title":
                     if ev.key == sdl2.SDLK_UP:
                         game.title_index = (game.title_index - 1) % len(TITLE_ITEMS)
