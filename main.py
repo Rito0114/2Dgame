@@ -3770,7 +3770,9 @@ def main():
                     pass
                 elif game.state == "play":
                     if game.girl.handle_event(ev):
-                        game.sfx.play("skill_sound.mp3")
+                        # 공중 대쉬(스페이스)는 점프 효과음, Q 대쉬는 스킬 효과음.
+                        game.sfx.play("jump_sound.mp3" if ev.key == sdl2.SDLK_SPACE
+                                      else "skill_sound.mp3")
                 elif game.state == "upgrade":
                     if ev.key == sdl2.SDLK_UP:
                         game.move_upgrade(-1)
