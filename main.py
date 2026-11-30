@@ -123,9 +123,7 @@ PIT_ARC_BASE = GROUND + 40  # 포물선 시작/끝 높이
 PIT_ARC_HEIGHT = 80  # 포물선 꼭대기까지 올라가는 높이
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-FONT_PATH = os.path.join(
-    os.path.dirname(pico2d.__file__), "data", "ConsolaMalgun.ttf"
-)
+FONT_PATH = os.path.join(BASE_DIR, "DNFForgedBlade-Medium.ttf")
 
 _QTE_KEY_IMAGES = {}
 
