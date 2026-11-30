@@ -125,7 +125,7 @@ class Girl:
     DROP_SPEED = 260.0  # 아래 점프를 시작할 때 주는 하강 속도
     DASH_SPEED = 900.0  # 대쉬 속도
     DASH_TIME = DASH_DURATION  # 대쉬 지속 시간(잔상 프레임 17개와 같다)
-    AIR_DASH_DISTANCE = 500.0  # 공중 대쉬 이동거리(px). 이동속도 업그레이드 배율을 곱한다.
+    AIR_DASH_DISTANCE = 1000.0 / 3.0  # 공중 대쉬 이동거리(px, 기존 500px의 2/3). 이동속도 배율을 곱한다.
     AIR_DASH_TIME = AIR_DASH_FRAME_TIME * AIR_DASH_FRAMES  # 공중 대쉬 지속 시간
     AIR_DASH_INVULN_TIME = 1.0  # 공중 대쉬가 끝난 뒤에도 무적인 시간(초)
     DASH_END_BACK = 200.0  # 대쉬가 끝난 뒤 마지막 위치에서 왼쪽으로 옮기는 거리(px)
