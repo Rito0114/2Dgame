@@ -2022,15 +2022,17 @@ class Game:
             if in_rect(x, y, self.save_back_rect()):
                 self.close_save_menu()
                 return True
+            # 버튼은 슬롯 줄 밖(오른쪽)까지 나오므로, 줄 판정보다 버튼 판정을 먼저 한다.
+            for row in range(save.SLOT_COUNT):
+                for action, rect in enumerate(self.save_action_rects(row)):
+                    if in_rect(x, y, rect):
+                        self.save_index = row
+                        self.save_action = action
+                        self.run_save_action()
+                        return True
             idx = hit_index(self.save_slot_rects(), x, y)
-            if idx is None:
-                return True
-            self.save_index = idx
-            for action, rect in enumerate(self.save_action_rects(idx)):
-                if in_rect(x, y, rect):
-                    self.save_action = action
-                    self.run_save_action()
-                    break
+            if idx is not None:
+                self.save_index = idx
             return True
         if self.state == "paused":
             idx = hit_index(self.pause_item_rects(), x, y)
@@ -3756,7 +3758,7 @@ def main():
                     if (ev.key == sdl2.SDLK_SPACE
                             and game.skill_popup_time >= SKILL_POPUP_INPUT_DELAY):
                         game.close_skill_unlock()
-                elif ev.key == sdl2.SDLK_ESCAPE:
+                elif ev.key == sdl2.SDLK_ESCAPE and game.state != "upgrade":
                     # ESC는 플레이 중 일시정지만 한다. 대사/클리어/게임오버에서
                     # 실수로 눌려도 게임이 종료되지 않게 한다.
                     if game.state == "play":
