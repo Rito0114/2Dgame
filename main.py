@@ -68,6 +68,7 @@ UPGRADE_ITEMS = ("damage", "jump", "speed", "air_dash", "combo", "back")
 UPGRADE_LABELS = {"damage": "데미지 증가", "jump": "점프력 증가",
                   "speed": "이동속도 증가", "air_dash": "대쉬 (공중 스페이스)",
                   "combo": "연속공격 (X 꾹 누르기)", "back": "뒤로"}
+TITLE_BGM = "Main_bgm.mp3"  # 메인 화면 배경음악
 SAVE_ACTIONS = ("save", "load", "delete")
 SAVE_ACTION_LABELS = {"save": "저장", "load": "불러오기", "delete": "삭제"}
 LOADING_TIME = 1.0  # 스테이지 전환 전 가짜 로딩 화면 최소 대기 시간
@@ -1076,6 +1077,7 @@ class Game:
         self.story_images = {}
 
         self.state = "title"
+        self.bgm.play(TITLE_BGM)
         self.boss_pattern = None
         self.boss_phase_checkpoint = "phase1"  # 사망 후 재시작할 보스 페이즈
         self.phase3_last_story_started = False  # 최종 대사 중복 재생 방지
@@ -1607,8 +1609,8 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
-    def begin_hp60_story(self):
-        """최종 결전에서 보스 체력 60에 도달하면 대사를 재생한다."""
+    def begin_hp80_story(self):
+        """최종 결전에서 보스 체력 80에 도달하면 대사를 재생한다."""
         if self.state != "play":
             return
         if self.boss_pattern is not None:
@@ -1619,8 +1621,8 @@ class Game:
         self.girl.clear_keys()
         pico2d.hide_cursor()
 
-    def begin_hp30_story(self):
-        """최종 결전에서 보스 체력 30에 도달하면 대사를 재생한다."""
+    def begin_hp50_story(self):
+        """최종 결전에서 보스 체력 50에 도달하면 대사를 재생한다."""
         if self.state != "play":
             return
         if self.boss_pattern is not None:
@@ -1805,7 +1807,7 @@ class Game:
         """일시정지 메뉴의 '메인 화면': 진행 상황을 버리고 타이틀로 돌아간다."""
         if self.state != "paused":
             return
-        self.bgm.stop()
+        self.bgm.play(TITLE_BGM)
         self.state = "title"
         self.title_index = 0
         self.menu_index = 0
@@ -2481,7 +2483,7 @@ class Game:
         """합산 결과창에서 SPACE: 메인 화면으로 돌아간다."""
         if self.state != "summary":
             return
-        self.bgm.stop()
+        self.bgm.play(TITLE_BGM)
         self.state = "title"
         self.title_index = 0
         self.girl.clear_keys()

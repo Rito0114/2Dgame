@@ -12,7 +12,7 @@ SPEC = replace(
     repeat(STAGE1, times=3, name="2스테이지"),
     background="background_stage2.png",
     time_bonus=9000,
-    bgm="stage2_bgm.mp3",
+    bgm="Entrance.mp3",
     bombs=True,
     # 1스테이지를 깨고 오면 대쉬 스킬이 열려 있다.
     dash=True,

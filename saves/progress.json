@@ -1,13 +1,13 @@
 {
-  "exp": 59617,
-  "coins": 358,
+  "exp": 0,
+  "coins": 0,
   "upgrades": {
     "damage": 0,
     "jump": 0,
     "speed": 0
   },
   "skills": {
-    "air_dash": true,
-    "combo": true
+    "air_dash": false,
+    "combo": false
   }
 }
